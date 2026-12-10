@@ -1,0 +1,29 @@
+{
+  "entrypoint": "index.mjs",
+  "files": [
+    {
+      "path": "index.mjs",
+      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/a9039c17d285405f6bb2daa369864577f50e46e4/deploy/takoform-edge-v1/artifacts/worker/index.mjs",
+      "sha256": "292d542abbe9d8c3e28a38d07a076a3549c46cb896cf4884e55da5560deb8941",
+      "mediaType": "application/javascript+module"
+    },
+    {
+      "path": "assets-docs.mjs",
+      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/a9039c17d285405f6bb2daa369864577f50e46e4/deploy/takoform-edge-v1/artifacts/worker/assets-docs.mjs",
+      "sha256": "a444f13c40915478999ae2fc8b63e0a097164e1f1a6f2792694c966bd1817b15",
+      "mediaType": "application/javascript+module"
+    },
+    {
+      "path": "assets-slide.mjs",
+      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/a9039c17d285405f6bb2daa369864577f50e46e4/deploy/takoform-edge-v1/artifacts/worker/assets-slide.mjs",
+      "sha256": "85cdfe0960c9cd251ce2bfb96fdcc693a92c166f95fca1391af82fee4e7d63ed",
+      "mediaType": "application/javascript+module"
+    },
+    {
+      "path": "assets-sheet.mjs",
+      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/a9039c17d285405f6bb2daa369864577f50e46e4/deploy/takoform-edge-v1/artifacts/worker/assets-sheet.mjs",
+      "sha256": "8ee1c8dec90808355692a7bf6e9310e8b4ccf59ebbb14aba8310276586f5a5a9",
+      "mediaType": "application/javascript+module"
+    }
+  ]
+}
