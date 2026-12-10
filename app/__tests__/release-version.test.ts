@@ -47,9 +47,18 @@ describe("release version", () => {
     expect(releaseLock.app).toBe("takos-office");
     const releaseTag = moduleStringDefault(source, "worker_release_tag");
     expect(releaseTag).toMatch(/^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$/u);
-    const releaseUrl = `https://github.com/tako0614/takos-office/releases/download/${releaseTag}`;
     const release = releaseLock.releases[releaseTag];
     expect(release, `missing release pin for ${releaseTag}`).toBeDefined();
+    const expectedRepositories = new Set([
+      "takos-inc/takos-office",
+      // Historical releases published before the takos-inc org transfer remain pinned verbatim.
+      "tako0614/takos-office",
+    ]);
+    const repository = release.artifact.url.match(
+      /^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/download\//u,
+    )?.[1];
+    expect(repository && expectedRepositories.has(repository)).toBe(true);
+    const releaseUrl = `https://github.com/${repository}/releases/download/${releaseTag}`;
     expect(release.commit).toMatch(/^[a-f0-9]{40}$/u);
     expect(release.artifact.filename).toBe("worker.js");
     expect(release.artifact.url).toBe(`${releaseUrl}/worker.js`);

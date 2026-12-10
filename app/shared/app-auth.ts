@@ -184,8 +184,8 @@ async function unseal<T>(
   secret: string,
   purpose: string,
 ): Promise<T | null> {
-  const [payload, signature] = token.split(".");
-  if (!payload || !signature) return null;
+  const [payload, signature, extra] = token.split(".");
+  if (!payload || !signature || extra !== undefined) return null;
   const expected = await sign(`${purpose}.${payload}`, secret);
   // Constant-time compare on the auth boundary (no early-exit timing oracle).
   if (!(await timingSafeEqual(expected, signature))) return null;
@@ -226,8 +226,9 @@ function cookieHeader(
   return `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
 }
 
-function clearCookie(name: string): string {
-  return `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+function clearCookie(request: Request, name: string): string {
+  const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
+  return `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
 }
 
 // Reject any control character (U+0000..U+001F or U+007F) so it can't survive
@@ -624,18 +625,46 @@ export function registerAuthRoutes(app: Hono, env: AppRuntimeEnv): void {
       !code ||
       !returnedState ||
       !state ||
-      state.state !== returnedState ||
+      !(await timingSafeEqual(state.state, returnedState)) ||
       state.exp <= Math.floor(Date.now() / 1000)
     ) {
-      return Response.json({ error: "Invalid OAuth state" }, { status: 400 });
+      return Response.json(
+        { error: "Invalid OAuth state" },
+        {
+          status: 400,
+          headers: { "Set-Cookie": clearCookie(c.req.raw, STATE_COOKIE) },
+        },
+      );
     }
-    const accessToken = await exchangeCode(
-      env,
-      c.req.raw,
-      code,
-      state.codeVerifier,
-    );
-    const user = await fetchUserInfo(env, accessToken);
+    let accessToken: string;
+    try {
+      accessToken = await exchangeCode(
+        env,
+        c.req.raw,
+        code,
+        state.codeVerifier,
+      );
+    } catch {
+      return Response.json(
+        { error: "oauth_exchange_failed" },
+        {
+          status: 502,
+          headers: { "Set-Cookie": clearCookie(c.req.raw, STATE_COOKIE) },
+        },
+      );
+    }
+    let user: Awaited<ReturnType<typeof fetchUserInfo>>;
+    try {
+      user = await fetchUserInfo(env, accessToken);
+    } catch {
+      return Response.json(
+        { error: "oauth_userinfo_failed" },
+        {
+          status: 502,
+          headers: { "Set-Cookie": clearCookie(c.req.raw, STATE_COOKIE) },
+        },
+      );
+    }
     const session = await seal(
       {
         sub: user.sub,
@@ -650,7 +679,7 @@ export function registerAuthRoutes(app: Hono, env: AppRuntimeEnv): void {
     // SECURITY (open redirect): re-validate at emit time so a tampered or
     // legacy `state` cookie can't drive an external `Location:` redirect.
     const headers = new Headers({ Location: safeReturnTo(state.returnTo) });
-    headers.append("Set-Cookie", clearCookie(STATE_COOKIE));
+    headers.append("Set-Cookie", clearCookie(c.req.raw, STATE_COOKIE));
     headers.append(
       "Set-Cookie",
       cookieHeader(c.req.raw, SESSION_COOKIE, session, SESSION_MAX_AGE_SECONDS),
@@ -670,7 +699,7 @@ export function registerAuthRoutes(app: Hono, env: AppRuntimeEnv): void {
     return new Response(JSON.stringify({ success: true }), {
       headers: {
         "Content-Type": "application/json",
-        "Set-Cookie": clearCookie(SESSION_COOKIE),
+        "Set-Cookie": clearCookie(c.req.raw, SESSION_COOKIE),
       },
     });
   });

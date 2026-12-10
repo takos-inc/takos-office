@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import {
   SpreadsheetConflictError,
+  SpreadsheetNotFoundError,
   SpreadsheetStore,
 } from "./spreadsheet-store.ts";
 import {
@@ -105,8 +106,11 @@ export function createServerApp(
     try {
       const spreadsheet = await store.getSpreadsheet(c.req.param("id"));
       return withEntityTag(c.json(spreadsheet), spreadsheet.updatedAt);
-    } catch {
-      return c.json({ error: "Spreadsheet not found" }, 404);
+    } catch (error) {
+      if (error instanceof SpreadsheetNotFoundError) {
+        return c.json({ error: "Spreadsheet not found" }, 404);
+      }
+      throw error;
     }
   });
   app.put("/api/spreadsheets/:id", async (c) => {
@@ -117,8 +121,12 @@ export function createServerApp(
     let current: Spreadsheet | undefined;
     try {
       current = await store.getSpreadsheet(id);
-    } catch {
-      current = undefined;
+    } catch (error) {
+      if (error instanceof SpreadsheetNotFoundError) {
+        current = undefined;
+      } else {
+        throw error;
+      }
     }
     // Optimistic concurrency: If-Match carries the version the browser loaded;
     // a stale match means a concurrent (e.g. MCP) write landed, so reject with
@@ -151,8 +159,11 @@ export function createServerApp(
     let current: Spreadsheet;
     try {
       current = await store.getSpreadsheet(id);
-    } catch {
-      return c.json({ error: "Spreadsheet not found" }, 404);
+    } catch (error) {
+      if (error instanceof SpreadsheetNotFoundError) {
+        return c.json({ error: "Spreadsheet not found" }, 404);
+      }
+      throw error;
     }
     const expectedUpdatedAt = ifMatchRevision(c.req.raw);
     if (!expectedUpdatedAt) return preconditionRequired(c);
@@ -191,6 +202,9 @@ export function createServerApp(
     } catch (error) {
       if (error instanceof SpreadsheetConflictError) {
         return c.json({ error: "conflict", current: error.current }, 409);
+      }
+      if (runtimeStorageErrorResponse(error)) {
+        throw error;
       }
       return c.json({ deleted: false });
     }

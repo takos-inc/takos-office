@@ -71,6 +71,14 @@ export class SpreadsheetConflictError extends Error {
   }
 }
 
+/** Thrown when a requested spreadsheet does not exist in storage. */
+export class SpreadsheetNotFoundError extends Error {
+  constructor(public readonly spreadsheetId: string) {
+    super(`Spreadsheet not found: ${spreadsheetId}`);
+    this.name = "SpreadsheetNotFoundError";
+  }
+}
+
 // ---------------------------------------------------------------------------
 // SpreadsheetStore
 // ---------------------------------------------------------------------------
@@ -290,7 +298,7 @@ export class SpreadsheetStore {
       (await this.loadFile(id));
     if (!entry) {
       this.working.delete(id);
-      throw new Error(`Spreadsheet not found: ${id}`);
+      throw new SpreadsheetNotFoundError(id);
     }
     entry.ss = refreshWorkbookReadView(entry.ss);
     this.working.set(id, entry);
@@ -304,9 +312,9 @@ export class SpreadsheetStore {
   ): Promise<void> {
     await this.ensureFolder();
     const fileId = await this.resolveFileId(id);
-    if (!fileId) throw new Error(`Spreadsheet not found: ${id}`);
+    if (!fileId) throw new SpreadsheetNotFoundError(id);
     const current = await this.loadFile(fileId);
-    if (!current) throw new Error(`Spreadsheet not found: ${id}`);
+    if (!current) throw new SpreadsheetNotFoundError(id);
     if (
       opts?.expectedUpdatedAt !== undefined &&
       current.ss.updatedAt !== opts.expectedUpdatedAt

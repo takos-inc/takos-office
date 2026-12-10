@@ -131,7 +131,12 @@ function isAppRoute(pathname) {
 }
 
 function resolveAssetPath(pathname) {
-  let p = decodeURIComponent(pathname);
+  let p;
+  try {
+    p = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
   if (p === "" || p === "/") return "index.html";
   if (p.endsWith("/")) p += "index.html";
   return p.startsWith("/") ? p.slice(1) : p;
@@ -143,6 +148,12 @@ function spaFallback(pathname) {
 }
 
 function assetResponse(assetPath, request) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method Not Allowed", {
+      status: 405,
+      headers: { allow: "GET, HEAD" },
+    });
+  }
   const asset = ownAsset(assetPath);
   if (!asset) return new Response("Not found", { status: 404 });
   const body = request.method === "HEAD" ? null : decodeBase64(asset.body);
@@ -150,6 +161,7 @@ function assetResponse(assetPath, request) {
     headers: {
       "content-type": asset.contentType,
       "cache-control": cacheControlFor(assetPath),
+      "x-content-type-options": "nosniff",
     },
   });
 }
@@ -172,6 +184,9 @@ export default {
       return getApp(runtimeEnv).fetch(request, runtimeEnv, ctx);
     }
     const assetPath = resolveAssetPath(url.pathname);
+    if (assetPath === null) {
+      return new Response("Bad Request", { status: 400 });
+    }
     if (ownAsset(assetPath)) return assetResponse(assetPath, request);
     if (!hasFileExtension(assetPath) && isNavigationRequest(request)) {
       const fallback = spaFallback(url.pathname);
@@ -308,11 +323,37 @@ const editorIndex = await probed.default.fetch(
 );
 if (
   editorIndex.status !== 200 ||
-  !(editorIndex.headers.get("content-type") ?? "").startsWith("text/html")
+  !(editorIndex.headers.get("content-type") ?? "").startsWith("text/html") ||
+  editorIndex.headers.get("x-content-type-options") !== "nosniff"
 ) {
   throw new Error(
-    `Built worker answered GET /docs/ with ${editorIndex.status}; expected the docs index`,
+    `Built worker answered GET /docs/ with ${editorIndex.status}; expected the docs index with nosniff`,
+  );
+}
+const malformedPath = await probed.default.fetch(
+  new Request("https://takos-office.invalid/%E0%A4%A"),
+  {},
+  {},
+);
+if (malformedPath.status !== 400) {
+  throw new Error(
+    `Built worker answered malformed percent-encoded path with ${malformedPath.status}; expected 400`,
+  );
+}
+const disallowedAssetMethod = await probed.default.fetch(
+  new Request("https://takos-office.invalid/manifest.webmanifest", {
+    method: "POST",
+  }),
+  {},
+  {},
+);
+if (
+  disallowedAssetMethod.status !== 405 ||
+  disallowedAssetMethod.headers.get("allow") !== "GET, HEAD"
+) {
+  throw new Error(
+    `Built worker answered POST /manifest.webmanifest with ${disallowedAssetMethod.status}; expected 405 (Allow: GET, HEAD)`,
   );
 }
 // eslint-disable-next-line no-console
-console.log("Verified inherited object keys are not served as assets");
+console.log("Verified inherited object keys, malformed paths, and asset methods");

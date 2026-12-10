@@ -105,3 +105,163 @@ test("Suite APIs distinguish healthy empty collections from unavailable data", a
     expect(await response.json()).toEqual({ items: [] });
   }
 });
+
+test("Sheet APIs propagate storage failures instead of returning 404", async () => {
+  const { app } = createOfficeApp(env, {
+    storageFetch: async () => new Response("storage down", { status: 503 }),
+  });
+
+  const getRes = await app.request("/sheet/api/spreadsheets/s1");
+  expect(getRes.status).toBe(500);
+  expect(await getRes.json()).toEqual({ error: "internal_error" });
+
+  const patchRes = await app.request("/sheet/api/spreadsheets/s1", {
+    method: "PATCH",
+    headers: {
+      "content-type": "application/json",
+      "if-match": '"rev-1"',
+    },
+    body: JSON.stringify({ title: "Renamed" }),
+  });
+  expect(patchRes.status).toBe(500);
+
+  const putRes = await app.request("/sheet/api/spreadsheets/s1", {
+    method: "PUT",
+    headers: {
+      "content-type": "application/json",
+      "if-match": '"rev-1"',
+    },
+    body: JSON.stringify({
+      id: "s1",
+      title: "Sheet",
+      activeSheetId: "sheet-1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      sheets: [
+        {
+          id: "sheet-1",
+          name: "Sheet 1",
+          cells: {},
+          colWidths: {},
+          rowHeights: {},
+        },
+      ],
+    }),
+  });
+  expect(putRes.status).toBe(500);
+});
+
+test("Slide PATCH propagates storage failures instead of returning 404", async () => {
+  let putAttempted = false;
+  const record = {
+    schema: "takos.office.object-record.v1",
+    revision: "rev-1",
+    file: {
+      id: "file-p1",
+      name: "p1.takosslide",
+      parentId: "folder-slide",
+      type: "file",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+    content: JSON.stringify({
+      id: "p1",
+      title: "Deck",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      slides: [],
+    }),
+  };
+  const folder = {
+    schema: "takos.office.object-record.v1",
+    revision: "rev-f1",
+    file: {
+      id: "folder-slide",
+      name: "takos-slide",
+      type: "folder",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+  };
+  const { app } = createOfficeApp(env, {
+    storageFetch: async (input, init) => {
+      const url = new URL(String(input));
+      if (url.searchParams.has("prefix")) {
+        return Response.json({
+          objects: [
+            { key: "office/v1/records/workspace-a/folder-slide.json" },
+            { key: "office/v1/records/workspace-a/file-p1.json" },
+          ],
+          truncated: false,
+        });
+      }
+      if (init?.method === "PUT") {
+        putAttempted = true;
+        return new Response("storage down", { status: 503 });
+      }
+      if (url.pathname.includes("folder-slide.json")) {
+        return new Response(JSON.stringify(folder), {
+          headers: { etag: '"etag-f1"', "content-type": "application/json" },
+        });
+      }
+      if (url.pathname.includes("file-p1.json")) {
+        return new Response(JSON.stringify(record), {
+          headers: { etag: '"etag-p1"', "content-type": "application/json" },
+        });
+      }
+      return new Response(null, { status: 404 });
+    },
+  });
+
+  const patchRes = await app.request("/slide/api/presentations/p1", {
+    method: "PATCH",
+    headers: {
+      "content-type": "application/json",
+      "if-match": '"2026-01-01T00:00:00.000Z"',
+    },
+    body: JSON.stringify({ title: "Renamed" }),
+  });
+  expect(putAttempted).toBe(true);
+  expect(patchRes.status).toBe(500);
+});
+
+test("OAuth callback returns 502 and clears state cookie on token exchange failure", async () => {
+  const { app } = createOfficeApp({
+    OIDC_ISSUER_URL: "https://accounts.example",
+    OIDC_CLIENT_ID: "office-client",
+    APP_SESSION_SECRET: "synthetic-office-session-secret-0123456789",
+  });
+  const login = await app.request("https://office.example/api/auth/login");
+  expect(login.status).toBe(302);
+  const stateCookie = (login.headers.get("set-cookie") ?? "")
+    .split(";")[0]
+    .replace("takos_app_oauth_state=", "");
+  const state = new URL(login.headers.get("location") ?? "").searchParams.get("state");
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    throw new Error("accounts down");
+  }) as unknown as typeof fetch;
+  try {
+    const callback = await app.request(
+      `https://office.example/api/auth/callback?code=abc&state=${encodeURIComponent(state ?? "")}`,
+      { headers: { cookie: `takos_app_oauth_state=${stateCookie}` } },
+    );
+    expect(callback.status).toBe(502);
+    expect(await callback.json()).toEqual({ error: "oauth_exchange_failed" });
+    expect(callback.headers.get("set-cookie")).toContain(
+      "takos_app_oauth_state=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Office shell root sets baseline security headers", async () => {
+  const { app } = createOfficeApp(env);
+  const res = await app.request("/");
+  expect(res.status).toBe(200);
+  expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(res.headers.get("x-frame-options")).toBe("DENY");
+  expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+});

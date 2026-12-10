@@ -12,7 +12,7 @@
       "title": "Cloudflare",
       "description": "Deploy the Cloudflare OpenTofu module.",
       "source": {
-        "url": "https://github.com/tako0614/takos-office.git",
+        "url": "https://github.com/takos-inc/takos-office.git",
         "path": "."
       }
     },
@@ -21,7 +21,7 @@
       "title": "Takoform Host",
       "description": "Deploy the current source to a compatible Takoform Host.",
       "source": {
-        "url": "https://github.com/tako0614/takos-office.git",
+        "url": "https://github.com/takos-inc/takos-office.git",
         "path": "deploy/takoform-v1"
       }
     }

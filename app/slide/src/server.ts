@@ -170,7 +170,7 @@ export function createSlideAppFromEnv(
       if (error instanceof PresentationConflictError) {
         return c.json({ error: "conflict", current: error.current }, 409);
       }
-      return c.json({ error: "Presentation not found" }, 404);
+      throw error;
     }
   });
   app.delete("/api/presentations/:id", async (c) => {

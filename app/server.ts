@@ -167,7 +167,12 @@ export function createOfficeApp(
   registerAuthRoutes(app, env);
 
   // ---- Office shell landing ----
-  app.get("/", (c) => c.html(renderShellPage()));
+  app.get("/", (c) => {
+    c.header("x-content-type-options", "nosniff");
+    c.header("x-frame-options", "DENY");
+    c.header("referrer-policy", "no-referrer");
+    return c.html(renderShellPage());
+  });
 
   // ---- Shared storage config ----
   const defaultSpaceId = envValue(env, "TAKOS_SPACE_ID");
