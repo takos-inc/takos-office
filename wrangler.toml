@@ -1,0 +1,20 @@
+# Direct Cloudflare Wrangler configuration for Takos Office.
+# Build the unified Worker (with embedded Docs/Slide/Sheet SPAs) first:
+#   bun run build
+# Configure secrets with `wrangler secret put`:
+#   APP_SESSION_SECRET, OBJECT_STORAGE_ACCESS_TOKEN, MCP_AUTH_TOKEN
+
+name = "takos-office"
+main = "dist/worker.js"
+compatibility_date = "2026-04-01"
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
+
+[vars]
+TAKOS_NATIVE_RENDERING = "0"
+# APP_URL = "https://office.example.com"
+# OBJECT_STORAGE_API_URL = "https://storage.example.com/o"
+# TAKOS_SPACE_ID = "workspace-default"
+# APP_WORKSPACE_ID = "workspace-default"
+# APP_CAPSULE_ID = "your-capsule-id"
+# OIDC_ISSUER_URL = "https://accounts.example.com"
+# OIDC_CLIENT_ID = "your-oidc-client-id"

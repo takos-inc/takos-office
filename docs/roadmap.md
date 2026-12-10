@@ -12,7 +12,7 @@ All three core editors now ship as surfaces of the single `takos-office` worker:
 | -------- | --------------------- | ---------- | --------- |
 | docs     | Documents / notes     | `/docs`    | Available |
 | slide    | Presentations         | `/slide`   | Available |
-| sheet    | Spreadsheets / 表計算 | `/sheet`   | Available |
+| sheet    | Spreadsheets          | `/sheet`   | Available |
 
 They are added explicitly as a single `takos-office` Capsule app (removable as a whole) and share one
 unified `/mcp` endpoint. The former standalone `takos-docs` / `takos-slide` / `takos-excel` repos are

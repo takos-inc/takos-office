@@ -15,6 +15,7 @@
     "check:dist": "bun run scripts/check-worker-size.ts",
     "fmt:check": "git diff --check \"$(git hash-object -t tree /dev/null)\" -- . && tofu fmt -check -recursive",
     "typecheck": "tsc --noEmit",
+    "dev": "bun run app/server.ts",
     "start": "bun run app/server.ts",
     "mcp": "bun run app/server.ts",
     "smoke:post-deploy": "bun run scripts/post-deploy-smoke.ts",
