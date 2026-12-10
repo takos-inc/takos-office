@@ -6,7 +6,7 @@
  * server entry point only.
  */
 
-import { env } from "node:process";
+import { envValue, runtimeEnv } from "../../shared/runtime-env.ts";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -36,7 +36,7 @@ function formatFields(fields?: LogFields): LogFields | undefined {
 }
 
 function useJson(): boolean {
-  return (env.NODE_ENV ?? "") === "production";
+  return envValue(runtimeEnv(), "NODE_ENV") === "production";
 }
 
 function emit(level: LogLevel, event: string, fields?: LogFields): void {

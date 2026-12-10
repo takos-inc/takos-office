@@ -12,12 +12,197 @@ export type OfficeStorageOptions = OfficeServerFetchOptions & {
   runtimeFetch?: ObjectStorageFetch;
 };
 
+export type OfficeObjectBucketObject = {
+  readonly key?: string;
+  readonly etag?: string;
+  readonly httpEtag?: string;
+  readonly contentType?: string;
+  readonly httpMetadata?: { readonly contentType?: string };
+  readonly body?: ReadableStream<Uint8Array> | null;
+  arrayBuffer?: () => Promise<ArrayBuffer>;
+};
+
+export type OfficeObjectBucketBinding = {
+  head(key: string): Promise<OfficeObjectBucketObject | null>;
+  get(key: string): Promise<OfficeObjectBucketObject | null>;
+  put(
+    key: string,
+    body: string | ArrayBuffer | ReadableStream<Uint8Array>,
+    options?: {
+      readonly contentType?: string;
+      readonly ifMatch?: string;
+      readonly ifNoneMatch?: "*";
+    },
+  ): Promise<OfficeObjectBucketObject | null>;
+  delete(key: string): Promise<void>;
+  list(options?: {
+    readonly prefix?: string;
+    readonly cursor?: string;
+    readonly limit?: number;
+  }): Promise<{
+    readonly objects: readonly { readonly key: string }[];
+    readonly truncated: boolean;
+    readonly cursor?: string;
+  }>;
+};
+
+export function officeBucketBinding(
+  env: RuntimeEnv,
+): OfficeObjectBucketBinding | undefined {
+  const candidate = (env as { BUCKET?: unknown }).BUCKET;
+  if (!candidate || typeof candidate !== "object") return undefined;
+  const bucket = candidate as Partial<OfficeObjectBucketBinding>;
+  if (
+    typeof bucket.head !== "function" ||
+    typeof bucket.get !== "function" ||
+    typeof bucket.put !== "function" ||
+    typeof bucket.delete !== "function" ||
+    typeof bucket.list !== "function"
+  ) {
+    return undefined;
+  }
+  return bucket as OfficeObjectBucketBinding;
+}
+
 export function usesRuntimeStorage(env: RuntimeEnv): boolean {
   return env.TAKOSUMI_CONTROL_API_URL !== undefined;
 }
 
+export function usesBucketStorage(env: RuntimeEnv): boolean {
+  return (
+    !usesRuntimeStorage(env) &&
+    !envValue(env, "OBJECT_STORAGE_API_URL") &&
+    !envValue(env, "OBJECT_STORAGE_ACCESS_TOKEN") &&
+    officeBucketBinding(env) !== undefined
+  );
+}
+
 export function hasOfficeStorage(env: RuntimeEnv): boolean {
-  return !!(usesRuntimeStorage(env) || envValue(env, "OBJECT_STORAGE_ACCESS_TOKEN"));
+  return !!(
+    usesRuntimeStorage(env) ||
+    envValue(env, "OBJECT_STORAGE_ACCESS_TOKEN") ||
+    usesBucketStorage(env)
+  );
+}
+
+function isPreconditionFailed(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const named = error as { name?: unknown; code?: unknown };
+  return (
+    named.name === "precondition_failed" ||
+    named.code === "precondition_failed"
+  );
+}
+
+export function createBucketStorageFetch(
+  bucket: OfficeObjectBucketBinding,
+): ObjectStorageFetch {
+  return async (input, init = {}) => {
+    const rawUrl =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    const url = new URL(rawUrl);
+    const method = (init.method ?? "GET").toUpperCase();
+    const headers = new Headers(init.headers);
+
+    if (url.pathname === "/o" || url.pathname === "/o/") {
+      if (method !== "GET" && method !== "HEAD") {
+        return new Response("Method Not Allowed", { status: 405 });
+      }
+      const prefix = url.searchParams.get("prefix") ?? undefined;
+      const cursor = url.searchParams.get("cursor") ?? undefined;
+      const page = await bucket.list({
+        ...(prefix !== undefined ? { prefix } : {}),
+        ...(cursor !== undefined ? { cursor } : {}),
+      });
+      return Response.json({
+        objects: page.objects.map((entry) => ({ key: entry.key })),
+        truncated: page.truncated,
+        ...(page.cursor !== undefined ? { cursor: page.cursor } : {}),
+      });
+    }
+
+    if (!url.pathname.startsWith("/o/")) {
+      return new Response("Not Found", { status: 404 });
+    }
+    let key: string;
+    try {
+      key = decodeURIComponent(url.pathname.slice(3));
+    } catch {
+      return new Response("Bad Request", { status: 400 });
+    }
+
+    if (method === "GET" || method === "HEAD") {
+      const found =
+        method === "HEAD" ? await bucket.head(key) : await bucket.get(key);
+      if (!found) return new Response("Not Found", { status: 404 });
+      const etag = found.etag ?? found.httpEtag;
+      const contentType =
+        found.contentType ??
+        found.httpMetadata?.contentType ??
+        "application/json; charset=utf-8";
+      const responseHeaders = new Headers({ "content-type": contentType });
+      if (etag) responseHeaders.set("etag", etag);
+      if (method === "HEAD") {
+        return new Response(null, { status: 200, headers: responseHeaders });
+      }
+      const body =
+        typeof found.arrayBuffer === "function"
+          ? await found.arrayBuffer()
+          : (found.body ?? "");
+      return new Response(body, { status: 200, headers: responseHeaders });
+    }
+
+    if (method === "PUT") {
+      const contentType =
+        headers.get("content-type") ?? "application/json; charset=utf-8";
+      const ifMatch = headers.get("if-match") ?? undefined;
+      const ifNoneMatch = headers.get("if-none-match") ?? undefined;
+      const bodyText =
+        typeof init.body === "string"
+          ? init.body
+          : await new Response(init.body ?? "").text();
+      try {
+        const written = await bucket.put(key, bodyText, {
+          contentType,
+          ...(ifMatch !== undefined ? { ifMatch } : {}),
+          ...(ifNoneMatch === "*" ? { ifNoneMatch: "*" as const } : {}),
+        });
+        if (!written) {
+          return new Response("Precondition Failed", { status: 412 });
+        }
+        const etag = written.etag ?? written.httpEtag;
+        return new Response(null, {
+          status: 200,
+          headers: etag ? { etag } : undefined,
+        });
+      } catch (error) {
+        if (isPreconditionFailed(error)) {
+          return new Response("Precondition Failed", { status: 412 });
+        }
+        throw error;
+      }
+    }
+
+    if (method === "DELETE") {
+      const ifMatch = headers.get("if-match") ?? undefined;
+      if (ifMatch !== undefined) {
+        const current = await bucket.head(key);
+        if (!current) return new Response(null, { status: 404 });
+        const currentEtag = current.etag ?? current.httpEtag;
+        if (currentEtag !== ifMatch) {
+          return new Response("Precondition Failed", { status: 412 });
+        }
+      }
+      await bucket.delete(key);
+      return new Response(null, { status: 204 });
+    }
+
+    return new Response("Method Not Allowed", { status: 405 });
+  };
 }
 
 /** Stores with runtime credentials belong to the incoming request, not a shared user cache. */
@@ -28,6 +213,18 @@ export function createOfficeStorageClient(
   options: OfficeStorageOptions = {},
 ) {
   const runtimeStorage = usesRuntimeStorage(env);
+  if (usesBucketStorage(env) && !options.storageFetch) {
+    return createTakosStorageClient(
+      "https://bucket.internal/o",
+      "edge-bucket",
+      spaceId,
+      envValue(env, "OBJECT_STORAGE_KEY_PREFIX") ?? "",
+      {
+        fetchImpl: createBucketStorageFetch(officeBucketBinding(env)!),
+        signal: request?.signal,
+      },
+    );
+  }
   const controlApiUrl = env.TAKOSUMI_CONTROL_API_URL;
   if (runtimeStorage && !request) throw new RuntimeStorageError("storage_runtime_session_required", 401);
   let principal: Promise<string> | undefined;

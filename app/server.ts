@@ -27,6 +27,7 @@ import { createExcelAppFromEnv } from "./sheet/src/server.ts";
 import {
   createOfficeStorageClient,
   hasOfficeStorage,
+  usesBucketStorage,
   usesRuntimeStorage,
   runtimeStorageErrorResponse,
   type OfficeStorageOptions,
@@ -122,10 +123,13 @@ export function createOfficeApp(
 
   // ---- Office-wide readiness probe ----
   const runtimeStorage = usesRuntimeStorage(env);
+  const bucketStorage = usesBucketStorage(env);
   const configuredStorageUrl = envValue(env, "OBJECT_STORAGE_API_URL");
   const mcpStorageToken = envValue(env, "OBJECT_STORAGE_ACCESS_TOKEN");
   const configuredStorageWorkspace =
-    envValue(env, "APP_WORKSPACE_ID") ?? envValue(env, "TAKOS_SPACE_ID");
+    envValue(env, "APP_WORKSPACE_ID") ??
+    envValue(env, "TAKOS_SPACE_ID") ??
+    (bucketStorage ? "default" : undefined);
   const health = async (c: Context) => {
     const authError = appAuthMisconfigured(env);
     if (authError) return authError;
@@ -136,7 +140,7 @@ export function createOfficeApp(
     );
     if (mcpAuthError) return mcpAuthError;
     if (
-      (!runtimeStorage && !configuredStorageUrl) ||
+      (!runtimeStorage && !bucketStorage && !configuredStorageUrl) ||
       !hasOfficeStorage(env) ||
       !configuredStorageWorkspace
     ) {
@@ -175,7 +179,8 @@ export function createOfficeApp(
   });
 
   // ---- Shared storage config ----
-  const defaultSpaceId = envValue(env, "TAKOS_SPACE_ID");
+  const defaultSpaceId =
+    envValue(env, "TAKOS_SPACE_ID") ?? (bucketStorage ? "default" : undefined);
   // UI/storage ownership is independent of whether MCP Interface OAuth is
   // enabled. A standalone bearer deployment may still be pinned to one
   // Workspace and must not accept a caller-selected alternate owner.
@@ -272,20 +277,23 @@ export function createOfficeApp(
       );
     }
     const spaceId = managedWorkspaceId ?? requestedSpaceId ?? defaultSpaceId;
-    if (!mcpStorageToken) return storageUnavailable(c);
+    if (!mcpStorageToken && !bucketStorage) return storageUnavailable(c);
     if (!spaceId) return c.json({ error: "space_id is required" }, 400);
 
     let handler = mcpHandlers.get(spaceId);
     if (!handler) {
-      // MCP retains its explicitly configured legacy storage route. An invocation
-      // bearer is never substituted for a browser app session or used as fallback.
-      const client = createTakosStorageClient(
-        configuredStorageUrl || "http://localhost:8787",
-        mcpStorageToken,
-        spaceId,
-        envValue(env, "OBJECT_STORAGE_KEY_PREFIX") ?? "",
-        { fetchImpl: options.storageFetch },
-      );
+      // MCP retains its explicitly configured legacy storage route or the
+      // Worker's own bound Edge ObjectBucket. An invocation bearer is never
+      // substituted for a browser app session or used as fallback.
+      const client = mcpStorageToken
+        ? createTakosStorageClient(
+            configuredStorageUrl || "http://localhost:8787",
+            mcpStorageToken,
+            spaceId,
+            envValue(env, "OBJECT_STORAGE_KEY_PREFIX") ?? "",
+            { fetchImpl: options.storageFetch },
+          )
+        : createOfficeStorageClient(env, undefined, spaceId, options);
       const docsStore = new TakosDocumentStore(client);
       const slideStore = createPresentationStore(client);
       const sheetStore = new SpreadsheetStore(client);
