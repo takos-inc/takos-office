@@ -106,7 +106,7 @@ test("Suite APIs distinguish healthy empty collections from unavailable data", a
   }
 });
 
-test("Sheet APIs propagate storage failures instead of returning 404", async () => {
+test("Sheet APIs propagate storage failures instead of returning 404 or deleted:false", async () => {
   const { app } = createOfficeApp(env, {
     storageFetch: async () => new Response("storage down", { status: 503 }),
   });
@@ -149,6 +149,13 @@ test("Sheet APIs propagate storage failures instead of returning 404", async () 
     }),
   });
   expect(putRes.status).toBe(500);
+
+  const deleteRes = await app.request("/sheet/api/spreadsheets/s1", {
+    method: "DELETE",
+    headers: { "if-match": '"rev-1"' },
+  });
+  expect(deleteRes.status).toBe(500);
+  expect(await deleteRes.json()).toEqual({ error: "internal_error" });
 });
 
 test("Slide PATCH propagates storage failures instead of returning 404", async () => {

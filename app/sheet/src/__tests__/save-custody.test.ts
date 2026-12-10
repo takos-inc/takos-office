@@ -413,18 +413,35 @@ test("a matching id and timestamp cannot bless malformed nested ACK data", async
   } finally { await f.close(); }
 });
 
-test("a canonical deleted:false response cannot remove the local row", async () => {
+test("a failed object delete returns 500 and keeps the local row and stored spreadsheet intact", async () => {
   const f = clientStoreFixture();
   try {
     const initial = await f.seed("A");await loadSpreadsheetFromApi(initial.id);
     f.failNextObjectDelete();
-    await expect(deleteSpreadsheet(initial.id)).rejects.toThrow("Deletion was not confirmed");
+    await expect(deleteSpreadsheet(initial.id)).rejects.toThrow("500");
     expect(getSpreadsheet(initial.id)).toEqual(initial);
     expect(await f.store("A").getSpreadsheet(initial.id)).toEqual(initial);
-    expect(f.calls.at(-1)?.status).toBe(200);
+    expect(f.calls.at(-1)?.status).toBe(500);
     await deleteSpreadsheet(initial.id);
     expect(getSpreadsheet(initial.id)).toBeUndefined();
     expect(await f.store("A").listSpreadsheets()).toEqual([]);
+  } finally { await f.close(); }
+});
+
+test("a canonical deleted:false response cannot remove the local row", async () => {
+  const f = clientStoreFixture();
+  try {
+    const initial = await f.seed("A");await loadSpreadsheetFromApi(initial.id);
+    const removed = await f.app.request("/api/spreadsheets/" + initial.id + "?space_id=A", {
+      method: "DELETE",
+      headers: { "If-Match": initial.updatedAt },
+    });
+    expect(removed.status).toBe(200);
+    await expect(deleteSpreadsheet(initial.id)).rejects.toThrow("Deletion was not confirmed");
+    expect(getSpreadsheet(initial.id)).toEqual(initial);
+    expect(f.calls.at(-1)?.status).toBe(200);
+    await loadSpreadsheetsFromApi();
+    expect(getSpreadsheet(initial.id)).toBeUndefined();
   } finally { await f.close(); }
 });
 

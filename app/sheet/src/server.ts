@@ -203,10 +203,10 @@ export function createServerApp(
       if (error instanceof SpreadsheetConflictError) {
         return c.json({ error: "conflict", current: error.current }, 409);
       }
-      if (runtimeStorageErrorResponse(error)) {
-        throw error;
+      if (error instanceof SpreadsheetNotFoundError) {
+        return c.json({ deleted: false });
       }
-      return c.json({ deleted: false });
+      throw error;
     }
   });
 
