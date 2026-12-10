@@ -48,3 +48,8 @@ output "edge_resource_ids" {
     worker_endpoint   = edge_worker_endpoint.worker.id
   }
 }
+
+output "storage_bucket_id" {
+  description = "Host-assigned Edge ObjectBucket resource UID when embedded Edge storage is active, otherwise null."
+  value       = local.use_embedded_bucket ? edge_object_bucket.storage[0].id : null
+}

@@ -37,9 +37,18 @@ locals {
   allocate_session_secret = local.has_oidc && !local.has_session_secret_var
   session_secret          = local.has_session_secret_var ? trimspace(var.app_session_secret) : (local.allocate_session_secret ? random_bytes.app_session_secret[0].hex : "")
 
-  has_runtime_storage    = local.takosumi_control_api_url != ""
-  has_standalone_storage = local.storage_api_url != "" && local.has_storage_token
-  has_interface_oauth    = local.accounts_issuer_url != "" && local.capsule_id != ""
+  has_runtime_storage        = local.takosumi_control_api_url != ""
+  has_standalone_storage_url = local.storage_api_url != ""
+  has_standalone_storage     = local.has_standalone_storage_url && local.has_storage_token
+  use_embedded_bucket        = !local.has_runtime_storage && !local.has_standalone_storage_url && !local.has_storage_token
+  storage_bucket_name        = "${var.project_name}-storage"
+  effective_space_id         = local.workspace_id != "" ? local.workspace_id : (local.use_embedded_bucket ? "default" : "")
+
+  has_interface_oauth     = local.accounts_issuer_url != "" && local.capsule_id != ""
+  has_static_public_url   = var.app_url != "" || local.redirect_uri != ""
+  allocate_mcp_auth_token = !local.has_mcp_auth_token && !var.mcp_allow_unauthenticated && !(local.has_interface_oauth && local.has_static_public_url)
+  effective_mcp_token     = local.has_mcp_auth_token ? trimspace(var.mcp_auth_token) : (local.allocate_mcp_auth_token ? random_bytes.mcp_auth_token[0].hex : "")
+  deliver_mcp_auth_token  = local.has_mcp_auth_token || local.allocate_mcp_auth_token
 
   worker_handlers = ["fetch"]
 
@@ -52,10 +61,8 @@ locals {
     local.takosumi_control_api_url != "" ? { TAKOSUMI_CONTROL_API_URL = local.takosumi_control_api_url } : {},
     local.storage_api_url != "" ? { OBJECT_STORAGE_API_URL = local.storage_api_url } : {},
     local.storage_key_prefix != "" ? { OBJECT_STORAGE_KEY_PREFIX = local.storage_key_prefix } : {},
-    local.workspace_id != "" ? {
-      APP_WORKSPACE_ID = local.workspace_id
-      TAKOS_SPACE_ID   = local.workspace_id
-    } : {},
+    local.workspace_id != "" ? { APP_WORKSPACE_ID = local.workspace_id } : {},
+    local.effective_space_id != "" ? { TAKOS_SPACE_ID = local.effective_space_id } : {},
     local.capsule_id != "" ? { APP_CAPSULE_ID = local.capsule_id } : {},
     local.accounts_issuer_url != "" ? { OIDC_ISSUER_URL = local.accounts_issuer_url } : {},
     local.has_oidc ? { OIDC_CLIENT_ID = local.accounts_client_id } : {},
@@ -69,14 +76,14 @@ locals {
     local.has_oidc ? ["APP_SESSION_SECRET"] : [],
     local.has_oidc && local.has_client_secret_var ? ["OIDC_CLIENT_SECRET"] : [],
     local.has_storage_token ? ["OBJECT_STORAGE_ACCESS_TOKEN"] : [],
-    local.has_mcp_auth_token ? ["MCP_AUTH_TOKEN"] : [],
+    local.deliver_mcp_auth_token ? ["MCP_AUTH_TOKEN"] : [],
   ))
 
   worker_private_inputs = merge(
     local.has_oidc ? { APP_SESSION_SECRET = local.session_secret } : {},
     local.has_oidc && local.has_client_secret_var ? { OIDC_CLIENT_SECRET = trimspace(var.takosumi_accounts_client_secret) } : {},
     local.has_storage_token ? { OBJECT_STORAGE_ACCESS_TOKEN = trimspace(var.object_storage_access_token) } : {},
-    local.has_mcp_auth_token ? { MCP_AUTH_TOKEN = trimspace(var.mcp_auth_token) } : {},
+    local.deliver_mcp_auth_token ? { MCP_AUTH_TOKEN = local.effective_mcp_token } : {},
   )
 
   worker_bundle_revision = substr(sha256(jsonencode(local.worker_artifact)), 0, 16)
@@ -87,6 +94,7 @@ locals {
     vars                   = local.worker_vars
     private_names          = local.worker_private_names
     private_inputs_version = var.private_inputs_version
+    bucket_binding         = local.use_embedded_bucket ? local.storage_bucket_name : ""
   })), 0, 16)}"
 }
 
@@ -95,8 +103,18 @@ resource "random_bytes" "app_session_secret" {
   length = 32
 }
 
+resource "random_bytes" "mcp_auth_token" {
+  count  = local.allocate_mcp_auth_token ? 1 : 0
+  length = 32
+}
+
 resource "edge_module_worker" "worker" {
   name = var.project_name
+}
+
+resource "edge_object_bucket" "storage" {
+  count = local.use_embedded_bucket ? 1 : 0
+  name  = local.storage_bucket_name
 }
 
 resource "edge_worker_bundle" "worker" {
@@ -125,6 +143,10 @@ resource "edge_worker_version" "worker" {
     handlers                = local.worker_handlers
     vars_json               = jsonencode(local.worker_vars)
     required_sensitive_vars = local.worker_private_names
+    bucket_bindings = local.use_embedded_bucket ? [{
+      name     = "BUCKET"
+      resource = { resource_uid = edge_object_bucket.storage[0].id }
+    }] : []
   }
 
   lifecycle {
@@ -136,8 +158,8 @@ resource "edge_worker_version" "worker" {
     }
 
     precondition {
-      condition     = local.has_runtime_storage || local.has_standalone_storage
-      error_message = "Office requires storage configuration: set takosumi_control_api_url, or set both object_storage_api_url and object_storage_access_token."
+      condition     = local.has_runtime_storage || local.has_standalone_storage || local.use_embedded_bucket
+      error_message = "Standalone object storage requires both object_storage_api_url and object_storage_access_token; leave both empty to use the embedded Edge ObjectBucket."
     }
 
     precondition {
@@ -146,7 +168,7 @@ resource "edge_worker_version" "worker" {
     }
 
     precondition {
-      condition     = local.has_mcp_auth_token || local.has_interface_oauth || var.mcp_allow_unauthenticated
+      condition     = local.deliver_mcp_auth_token || local.has_interface_oauth || var.mcp_allow_unauthenticated
       error_message = "Unified /mcp requires mcp_auth_token, Interface OAuth (takosumi_accounts_issuer_url + app_capsule_id), or explicit mcp_allow_unauthenticated = true."
     }
 
