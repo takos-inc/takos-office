@@ -13,8 +13,8 @@
     "en": "Takos Office"
   },
   "description": {
-    "ja": "ドキュメント・スライド・スプレッドシートをひとつのワークスペースで編集・管理できるオフィススイートです。",
-    "en": "An integrated office suite combining documents, slides, and spreadsheets in one workspace."
+    "ja": "ドキュメント・スライド・スプレッドシートと統合 MCP サーバをひとつのワークスペースで使えるオフィススイートです。",
+    "en": "An integrated office suite combining documents, slides, spreadsheets, embedded Edge storage, and a unified MCP server in one workspace."
   },
   "badge": {
     "ja": "すぐ試せる",

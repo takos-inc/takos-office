@@ -7,8 +7,15 @@ class Element {
   innerHTML = "";
   textContent = "";
   value = "";
+  attrs = new Map<string, string>();
   children: Element[] = [];
   handlers = new Map<string, () => void>();
+  setAttribute(name: string, value: string) {
+    this.attrs.set(name, value);
+  }
+  getAttribute(name: string) {
+    return this.attrs.get(name) ?? null;
+  }
   addEventListener(name: string, handler: () => void) {
     this.handlers.set(name, handler);
   }
@@ -146,4 +153,17 @@ test("typing retires old rows and login responses before the debounce fires", as
     await page.respond(1, 200, { items: [] });
     expect(page.node("empty").hidden).toBe(false);
   }
+});
+
+test("theme toggle updates aria-pressed and directional label across theme switches", () => {
+  const page = shell();
+  const toggle = page.node("theme-toggle");
+  expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  expect(toggle.getAttribute("aria-label")).toBe("Switch to dark theme");
+  toggle.fire("click");
+  expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  expect(toggle.getAttribute("aria-label")).toBe("Switch to light theme");
+  toggle.fire("click");
+  expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  expect(toggle.getAttribute("aria-label")).toBe("Switch to dark theme");
 });
