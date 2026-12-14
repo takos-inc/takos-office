@@ -254,7 +254,7 @@ export function renderShellPage(): string {
     <nav id="app-nav" aria-label="Takos Office apps">${navLinks}</nav>
     <div class="header-actions">
       <button id="lang-toggle" class="lang-toggle" type="button" aria-label="Language" title="Language">日本語</button>
-      <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle theme" title="Toggle theme"></button>
+      <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to dark theme" aria-pressed="false" title="Switch to dark theme"></button>
     </div>
   </header>
   <main id="main" tabindex="-1">
@@ -298,6 +298,8 @@ export function renderShellPage(): string {
       retry: "Try again",
       newAction: "+ New",
       toggleTheme: "Toggle theme",
+      switchToLightTheme: "Switch to light theme",
+      switchToDarkTheme: "Switch to dark theme",
       switchLanguage: "Switch to Japanese",
       langButton: "日本語",
       justNow: "just now",
@@ -333,6 +335,8 @@ export function renderShellPage(): string {
       retry: "再試行",
       newAction: "+ 新規",
       toggleTheme: "テーマを切り替え",
+      switchToLightTheme: "ライトテーマに切り替え",
+      switchToDarkTheme: "ダークテーマに切り替え",
       switchLanguage: "英語に切り替え",
       langButton: "EN",
       justNow: "たった今",
@@ -373,7 +377,12 @@ export function renderShellPage(): string {
   var langBtn = document.getElementById("lang-toggle");
   var navEl = document.getElementById("app-nav");
   function paintToggle() {
-    toggleBtn.innerHTML = document.documentElement.dataset.theme === "dark" ? SUN : MOON;
+    var dark = document.documentElement.dataset.theme === "dark";
+    var label = tr(dark ? "switchToLightTheme" : "switchToDarkTheme");
+    toggleBtn.innerHTML = dark ? SUN : MOON;
+    setAttr(toggleBtn, "aria-pressed", dark ? "true" : "false");
+    setAttr(toggleBtn, "aria-label", label);
+    setAttr(toggleBtn, "title", label);
   }
   paintToggle();
   toggleBtn.addEventListener("click", function () {
@@ -415,8 +424,7 @@ export function renderShellPage(): string {
     setAttr(navEl, "aria-label", tr("navLabel"));
     setAttr(input, "aria-label", tr("searchLabel"));
     setAttr(input, "placeholder", tr("searchPlaceholder"));
-    setAttr(toggleBtn, "aria-label", tr("toggleTheme"));
-    setAttr(toggleBtn, "title", tr("toggleTheme"));
+    paintToggle();
     if (langBtn) {
       langBtn.textContent = tr("langButton");
       setAttr(langBtn, "aria-label", tr("switchLanguage"));
