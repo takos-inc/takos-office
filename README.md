@@ -99,7 +99,7 @@ wrangler secret put MCP_AUTH_TOKEN
 wrangler deploy
 ```
 
-See [`deploy/cloudflare/README.md`](deploy/cloudflare/README.md) for custom-domain and runtime-storage options. Root [`main.tf`](main.tf) remains available for Takosumi-managed Cloudflare installs and pinned release artifacts.
+See [`deploy/cloudflare/README.md`](deploy/cloudflare/README.md) for custom-domain and runtime-storage options. Root [`main.tf`](main.tf) remains available for Takosumi-managed Cloudflare installs and pinned release artifacts: selecting the Cloudflare option in Takosumi includes the Office Worker in the plan by default (review the plan before applying), while standalone OpenTofu usage requires setting both `enable_cloudflare_resources` and `enable_cloudflare_worker_script` to `true`.
 
 ## HTTP and MCP Surfaces
 
