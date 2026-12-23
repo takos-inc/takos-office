@@ -2,18 +2,20 @@ import { describe, expect, test } from "bun:test";
 import { createOfficeApp } from "../server.ts";
 import type { OfficeObjectBucketBinding } from "../shared/runtime-storage.ts";
 
+function stripEtagQuotes(etag: string): string {
+  const trimmed = etag.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
 function createMockEdgeBucket(): OfficeObjectBucketBinding {
   const store = new Map<
     string,
     { body: string; contentType: string; etag: string }
   >();
   let version = 0;
-
-  function preconditionError(): Error {
-    const error = new Error("precondition failed");
-    error.name = "precondition_failed";
-    return error;
-  }
 
   return {
     async head(key) {
@@ -22,7 +24,8 @@ function createMockEdgeBucket(): OfficeObjectBucketBinding {
       return {
         key,
         etag: entry.etag,
-        contentType: entry.contentType,
+        httpEtag: `"${entry.etag}"`,
+        httpMetadata: { contentType: entry.contentType },
       };
     },
     async get(key) {
@@ -32,39 +35,55 @@ function createMockEdgeBucket(): OfficeObjectBucketBinding {
       return {
         key,
         etag: entry.etag,
-        contentType: entry.contentType,
+        httpEtag: `"${entry.etag}"`,
+        httpMetadata: { contentType: entry.contentType },
         body: new Blob([bytes]).stream(),
       };
     },
     async put(key, body, options) {
       if (typeof body !== "string" && !(body instanceof ArrayBuffer)) {
-        throw new TypeError("EdgeObjects.put requires string, ArrayBuffer, or stream");
+        throw new TypeError("R2Bucket.put requires string, ArrayBuffer, or stream");
       }
       if (options) {
-        const allowed = new Set(["contentLength", "contentType", "ifMatch", "ifNoneMatch"]);
+        const allowed = new Set(["httpMetadata", "customMetadata", "onlyIf"]);
         for (const optionKey of Object.keys(options)) {
           if (!allowed.has(optionKey)) {
-            throw new TypeError(`Unexpected put option: ${optionKey}`);
+            throw new TypeError(`Unexpected R2 put option: ${optionKey}`);
           }
         }
       }
       const existing = store.get(key);
-      if (options?.ifNoneMatch === "*" && existing) {
-        throw preconditionError();
+      if (options?.onlyIf?.etagDoesNotMatch === "*" && existing) {
+        return null;
       }
-      if (options?.ifMatch !== undefined && existing?.etag !== options.ifMatch) {
-        throw preconditionError();
+      if (
+        options?.onlyIf?.etagMatches !== undefined &&
+        (!existing ||
+          existing.etag !== stripEtagQuotes(options.onlyIf.etagMatches))
+      ) {
+        return null;
       }
       const text =
         typeof body === "string" ? body : new TextDecoder().decode(body);
       version += 1;
-      const etag = `"v${version}"`;
+      const etag = `v${version}`;
       store.set(key, {
         body: text,
-        contentType: options?.contentType ?? "application/json; charset=utf-8",
+        contentType:
+          options?.httpMetadata?.contentType ??
+          "application/json; charset=utf-8",
         etag,
       });
-      return { key, etag };
+      return {
+        key,
+        etag,
+        httpEtag: `"${etag}"`,
+        httpMetadata: {
+          contentType:
+            options?.httpMetadata?.contentType ??
+            "application/json; charset=utf-8",
+        },
+      };
     },
     async delete(key) {
       store.delete(key);
@@ -184,5 +203,70 @@ describe("embedded Edge ObjectBucket storage", () => {
 
     const health = await app.fetch(new Request("https://office.example/healthz"));
     expect(health.status).toBe(503);
+  });
+
+  test("maps R2Bucket onlyIf null returns to HTTP 412 and keeps worker-manifest.json SHA-256 pinned", async () => {
+    const { createHash } = await import("node:crypto");
+    const { readFile } = await import("node:fs/promises");
+    const { createBucketStorageFetch } = await import(
+      "../shared/runtime-storage.ts"
+    );
+    const bucket = createMockEdgeBucket();
+    const fetchImpl = createBucketStorageFetch(bucket);
+
+    const first = await fetchImpl("https://bucket.internal/o/doc.json", {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        "if-none-match": "*",
+      },
+      body: JSON.stringify({ v: 1 }),
+    });
+    expect(first.status).toBe(200);
+    const etag1 = first.headers.get("etag");
+    expect(etag1).toBe('"v1"');
+
+    const dup = await fetchImpl("https://bucket.internal/o/doc.json", {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        "if-none-match": "*",
+      },
+      body: JSON.stringify({ v: 2 }),
+    });
+    expect(dup.status).toBe(412);
+
+    const stale = await fetchImpl("https://bucket.internal/o/doc.json", {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        "if-match": '"wrong"',
+      },
+      body: JSON.stringify({ v: 2 }),
+    });
+    expect(stale.status).toBe(412);
+
+    const updated = await fetchImpl("https://bucket.internal/o/doc.json", {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        "if-match": etag1!,
+      },
+      body: JSON.stringify({ v: 2 }),
+    });
+    expect(updated.status).toBe(200);
+
+    const manifestBytes = await readFile(
+      new URL(
+        "../../deploy/takoform-edge-v2/artifacts/worker-manifest.json",
+        import.meta.url,
+      ),
+    );
+    const variablesTf = await readFile(
+      new URL("../../deploy/takoform-edge-v2/variables.tf", import.meta.url),
+      "utf8",
+    );
+    const sha = createHash("sha256").update(manifestBytes).digest("hex");
+    expect(variablesTf).toContain(`default     = "${sha}"`);
   });
 });

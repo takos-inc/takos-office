@@ -11,7 +11,7 @@ variable "project_name" {
 }
 
 variable "app_url" {
-  description = "Optional explicit canonical HTTPS origin (no trailing slash). Leave empty to derive URLs from the assigned WorkerEndpoint."
+  description = "Optional explicit canonical HTTPS origin (no trailing slash). Leave empty to derive URLs from the assigned Edge Worker URL."
   type        = string
   default     = ""
   nullable    = false
@@ -23,9 +23,9 @@ variable "app_url" {
 }
 
 variable "worker_manifest_url" {
-  description = "Public HTTPS URL of the WorkerBundle/1.0.0 JSON manifest containing Takos Office with embedded Docs/Slide/Sheet SPAs (direct HTTP 200, zero redirects, identity encoding)."
+  description = "Public HTTPS URL of the Worker/2.0.0 code JSON manifest containing Takos Office with embedded Docs/Slide/Sheet SPAs (direct HTTP 200, zero redirects, identity encoding)."
   type        = string
-  default     = "https://raw.githubusercontent.com/takos-inc/takos-office/27ab32e14fea663221a77bfbc1646ad136e3b63d/deploy/takoform-edge-v1/artifacts/worker-manifest.json"
+  default     = "https://raw.githubusercontent.com/takos-inc/takos-office/main/deploy/takoform-edge-v2/artifacts/worker-manifest.json"
   nullable    = false
 
   validation {
@@ -40,9 +40,9 @@ variable "worker_manifest_url" {
 }
 
 variable "worker_manifest_sha256" {
-  description = "Lowercase 64-hex SHA-256 digest of the WorkerBundle/1.0.0 JSON manifest bytes."
+  description = "Lowercase 64-hex SHA-256 digest of the Worker/2.0.0 code JSON manifest bytes."
   type        = string
-  default     = "4aec7f22d472d634122003b5a4966a6a28efbdce095efa769706b846f94373c8"
+  default     = "185ce8cd20f9f8ad7b92f11bb942944cdf3e61102d197c821fd84fb14431b4bf"
   nullable    = false
 
   validation {
@@ -186,7 +186,7 @@ variable "mcp_allow_unauthenticated" {
 }
 
 variable "private_inputs_version" {
-  description = "Opaque rotation marker bound to edge_worker_version.private_inputs_wo_version. Bump whenever rotating any write-only secret."
+  description = "Opaque rotation marker bound to edge_worker.private_inputs_wo_version. Bump whenever rotating any write-only secret."
   type        = string
   default     = "1"
   nullable    = false

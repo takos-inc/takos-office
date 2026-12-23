@@ -12,8 +12,8 @@ const options = JSON.parse(
 ) as { options: Array<{ source: { path: string } }> };
 const moduleSources: Record<string, string> = {
   "deploy/takoform-v1": await readFile(new URL("deploy/takoform-v1/main.tf", root), "utf8"),
-  "deploy/takoform-edge-v1": await readFile(
-    new URL("deploy/takoform-edge-v1/variables.tf", root),
+  "deploy/takoform-edge-v2": await readFile(
+    new URL("deploy/takoform-edge-v2/variables.tf", root),
     "utf8",
   ),
   ".": await readFile(new URL("main.tf", root), "utf8"),
@@ -24,8 +24,8 @@ const moduleSources: Record<string, string> = {
 };
 const moduleOutputs: Record<string, string> = {
   "deploy/takoform-v1": await readFile(new URL("deploy/takoform-v1/outputs.tf", root), "utf8"),
-  "deploy/takoform-edge-v1": await readFile(
-    new URL("deploy/takoform-edge-v1/outputs.tf", root),
+  "deploy/takoform-edge-v2": await readFile(
+    new URL("deploy/takoform-edge-v2/outputs.tf", root),
     "utf8",
   ),
   ".": await readFile(new URL("outputs.tf", root), "utf8"),
@@ -50,7 +50,7 @@ test("Takos Office publishes a closed Repository manifest", () => {
     ".",
     "deploy/takoform",
     "deploy/takoform-v1",
-    "deploy/takoform-edge-v1",
+    "deploy/takoform-edge-v2",
   ]);
   for (const option of options.options) {
     expect(manifest.install.modules[option.source.path]).toBeDefined();

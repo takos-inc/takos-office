@@ -16,7 +16,6 @@ export type OfficeObjectBucketObject = {
   readonly key?: string;
   readonly etag?: string;
   readonly httpEtag?: string;
-  readonly contentType?: string;
   readonly httpMetadata?: { readonly contentType?: string };
   readonly body?: ReadableStream<Uint8Array> | null;
   arrayBuffer?: () => Promise<ArrayBuffer>;
@@ -29,9 +28,11 @@ export type OfficeObjectBucketBinding = {
     key: string,
     body: string | ArrayBuffer | ReadableStream<Uint8Array>,
     options?: {
-      readonly contentType?: string;
-      readonly ifMatch?: string;
-      readonly ifNoneMatch?: "*";
+      readonly httpMetadata?: { readonly contentType?: string };
+      readonly onlyIf?: {
+        readonly etagMatches?: string;
+        readonly etagDoesNotMatch?: string;
+      };
     },
   ): Promise<OfficeObjectBucketObject | null>;
   delete(key: string): Promise<void>;
@@ -85,13 +86,19 @@ export function hasOfficeStorage(env: RuntimeEnv): boolean {
   );
 }
 
-function isPreconditionFailed(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const named = error as { name?: unknown; code?: unknown };
-  return (
-    named.name === "precondition_failed" ||
-    named.code === "precondition_failed"
-  );
+function stripEtagQuotes(etag: string): string {
+  const trimmed = etag.trim();
+  const unweak = trimmed.startsWith("W/") ? trimmed.slice(2).trim() : trimmed;
+  if (unweak.startsWith('"') && unweak.endsWith('"') && unweak.length >= 2) {
+    return unweak.slice(1, -1);
+  }
+  return unweak;
+}
+
+function formatHttpEtag(found: OfficeObjectBucketObject): string | undefined {
+  if (found.httpEtag) return found.httpEtag;
+  if (!found.etag) return undefined;
+  return found.etag.startsWith('"') ? found.etag : `"${found.etag}"`;
 }
 
 export function createBucketStorageFetch(
@@ -139,11 +146,9 @@ export function createBucketStorageFetch(
       const found =
         method === "HEAD" ? await bucket.head(key) : await bucket.get(key);
       if (!found) return new Response("Not Found", { status: 404 });
-      const etag = found.etag ?? found.httpEtag;
+      const etag = formatHttpEtag(found);
       const contentType =
-        found.contentType ??
-        found.httpMetadata?.contentType ??
-        "application/json; charset=utf-8";
+        found.httpMetadata?.contentType ?? "application/json; charset=utf-8";
       const responseHeaders = new Headers({ "content-type": contentType });
       if (etag) responseHeaders.set("etag", etag);
       if (method === "HEAD") {
@@ -165,26 +170,27 @@ export function createBucketStorageFetch(
         typeof init.body === "string"
           ? init.body
           : await new Response(init.body ?? "").text();
-      try {
-        const written = await bucket.put(key, bodyText, {
-          contentType,
-          ...(ifMatch !== undefined ? { ifMatch } : {}),
-          ...(ifNoneMatch === "*" ? { ifNoneMatch: "*" as const } : {}),
-        });
-        if (!written) {
-          return new Response("Precondition Failed", { status: 412 });
-        }
-        const etag = written.etag ?? written.httpEtag;
-        return new Response(null, {
-          status: 200,
-          headers: etag ? { etag } : undefined,
-        });
-      } catch (error) {
-        if (isPreconditionFailed(error)) {
-          return new Response("Precondition Failed", { status: 412 });
-        }
-        throw error;
+      const onlyIf =
+        ifMatch !== undefined || ifNoneMatch !== undefined
+          ? {
+              ...(ifMatch !== undefined ? { etagMatches: ifMatch } : {}),
+              ...(ifNoneMatch !== undefined
+                ? { etagDoesNotMatch: ifNoneMatch }
+                : {}),
+            }
+          : undefined;
+      const written = await bucket.put(key, bodyText, {
+        httpMetadata: { contentType },
+        ...(onlyIf ? { onlyIf } : {}),
+      });
+      if (!written) {
+        return new Response("Precondition Failed", { status: 412 });
       }
+      const etag = formatHttpEtag(written);
+      return new Response(null, {
+        status: 200,
+        headers: etag ? { etag } : undefined,
+      });
     }
 
     if (method === "DELETE") {
@@ -192,8 +198,11 @@ export function createBucketStorageFetch(
       if (ifMatch !== undefined) {
         const current = await bucket.head(key);
         if (!current) return new Response(null, { status: 404 });
-        const currentEtag = current.etag ?? current.httpEtag;
-        if (currentEtag !== ifMatch) {
+        const currentEtag = formatHttpEtag(current);
+        if (
+          !currentEtag ||
+          stripEtagQuotes(currentEtag) !== stripEtagQuotes(ifMatch)
+        ) {
           return new Response("Precondition Failed", { status: 412 });
         }
       }

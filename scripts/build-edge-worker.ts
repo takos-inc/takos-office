@@ -1,28 +1,35 @@
 /**
- * Multi-module pure Web-Standard ESM bundler for Takos Office Edge v1.
+ * Multi-module pure Web-Standard ESM bundler for Takos Office Edge 2.0.0.
  *
  * Splits the three editor SPA asset maps into separate ES modules so every
- * artifact stays well below the 8 MiB per-file limit and 16 MiB total limit of
- * WorkerBundle/1.0.0, with zero static node:* or cloudflare:* imports.
+ * artifact stays well below the 16 MiB per-file limit and 128 MiB total limit
+ * of Worker/2.0.0, with zero static node:* or cloudflare:* imports, and emits
+ * `deploy/takoform-edge-v2/artifacts/worker-manifest.json` (`moduleType: "esm"`).
  */
 
+import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { build, stop } from "esbuild";
 
 type StaticAsset = { contentType: string; body: string };
 
 const rootDir = new URL("../", import.meta.url);
-const outDir = new URL(
-  "../deploy/takoform-edge-v1/artifacts/worker/",
+const artifactsDir = new URL(
+  "../deploy/takoform-edge-v2/artifacts/",
   import.meta.url,
 );
+const outDir = new URL("worker/", artifactsDir);
 const tempEntryFile = new URL(
   "../dist/edge-worker-entry.generated.ts",
   import.meta.url,
 );
 
-const MAX_FILE_BYTES = 8 * 1024 * 1024;
-const MAX_TOTAL_BYTES = 16 * 1024 * 1024;
+const DEFAULT_BASE_URL =
+  process.env.EDGE_V2_ARTIFACT_BASE_URL?.replace(/\/+$/u, "") ||
+  "https://raw.githubusercontent.com/takos-inc/takos-office/main/deploy/takoform-edge-v2/artifacts/worker";
+
+const MAX_FILE_BYTES = 16 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 128 * 1024 * 1024;
 const editors = ["docs", "slide", "sheet"] as const;
 
 function contentTypeFor(path: string): string {
@@ -252,6 +259,12 @@ const emittedFiles = [
   "assets-slide.mjs",
   "assets-sheet.mjs",
 ];
+const manifestFiles: Array<{
+  path: string;
+  url: string;
+  sha256: string;
+  moduleType: "esm";
+}> = [];
 let totalBytes = 0;
 for (const name of emittedFiles) {
   const fileUrl = new URL(name, outDir);
@@ -263,16 +276,31 @@ for (const name of emittedFiles) {
   if (/(from|import)\s*["'](node:|cloudflare:|canvas)/u.test(text)) {
     throw new Error(`Forbidden non-portable import detected in ${name}`);
   }
-  const size = Buffer.byteLength(text, "utf8");
+  const bytes = Buffer.from(text, "utf8");
+  const size = bytes.byteLength;
   if (size > MAX_FILE_BYTES) {
-    throw new Error(`${name} exceeds 8 MiB limit (${size} bytes)`);
+    throw new Error(`${name} exceeds 16 MiB limit (${size} bytes)`);
   }
   totalBytes += size;
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  manifestFiles.push({
+    path: name,
+    url: `${DEFAULT_BASE_URL}/${name}`,
+    sha256,
+    moduleType: "esm",
+  });
   console.log(`${name}: ${size} bytes (${(size / 1024 / 1024).toFixed(2)} MiB)`);
 }
 if (totalBytes > MAX_TOTAL_BYTES) {
-  throw new Error(`Total bundle exceeds 16 MiB limit (${totalBytes} bytes)`);
+  throw new Error(`Total bundle exceeds 128 MiB limit (${totalBytes} bytes)`);
 }
+const manifestJson =
+  JSON.stringify({ entrypoint: "index.mjs", files: manifestFiles }, null, 2) +
+  "\n";
+await writeFile(new URL("worker-manifest.json", artifactsDir), manifestJson, "utf8");
+const manifestSha256 = createHash("sha256")
+  .update(manifestJson, "utf8")
+  .digest("hex");
 console.log(
-  `Total Edge bundle: ${totalBytes} bytes (${(totalBytes / 1024 / 1024).toFixed(2)} MiB)`,
+  `Total Edge 2.0.0 bundle: ${totalBytes} bytes (${(totalBytes / 1024 / 1024).toFixed(2)} MiB), worker-manifest.json sha256=${manifestSha256}`,
 );
