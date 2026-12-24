@@ -131,7 +131,7 @@ export function createMcpServer(
     });
   return createAppMcpServer({
     name: "takos-excel",
-    version: "0.3.1",
+    version: "0.3.4",
     registerTools: (mcp) => registerExcelTools(mcp, store, runtimeCapabilities),
   });
 }
