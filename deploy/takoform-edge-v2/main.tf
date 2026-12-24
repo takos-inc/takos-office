@@ -4,7 +4,7 @@ terraform {
   required_providers {
     edge = {
       source  = "registry.opentofu.org/takos-inc/edge"
-      version = "~> 1.0"
+      version = "~> 2.0"
     }
     random = {
       source  = "registry.opentofu.org/hashicorp/random"
@@ -50,8 +50,6 @@ locals {
   effective_mcp_token     = local.has_mcp_auth_token ? trimspace(var.mcp_auth_token) : (local.allocate_mcp_auth_token ? random_bytes.mcp_auth_token[0].hex : "")
   deliver_mcp_auth_token  = local.has_mcp_auth_token || local.allocate_mcp_auth_token
 
-  worker_handlers = ["fetch"]
-
   # Office embeds the Docs, Slide, and Sheet SPAs inside the Worker bundle.
   worker_vars = merge(
     {
@@ -85,17 +83,6 @@ locals {
     local.has_storage_token ? { OBJECT_STORAGE_ACCESS_TOKEN = trimspace(var.object_storage_access_token) } : {},
     local.deliver_mcp_auth_token ? { MCP_AUTH_TOKEN = local.effective_mcp_token } : {},
   )
-
-  worker_bundle_revision = substr(sha256(jsonencode(local.worker_artifact)), 0, 16)
-
-  worker_version_name = "${var.project_name}-ver-${substr(sha256(jsonencode({
-    bundle                 = local.worker_bundle_revision
-    handlers               = local.worker_handlers
-    vars                   = local.worker_vars
-    private_names          = local.worker_private_names
-    private_inputs_version = var.private_inputs_version
-    bucket_binding         = local.use_embedded_bucket ? local.storage_bucket_name : ""
-  })), 0, 16)}"
 }
 
 resource "random_bytes" "app_session_secret" {
@@ -108,50 +95,36 @@ resource "random_bytes" "mcp_auth_token" {
   length = 32
 }
 
-resource "edge_module_worker" "worker" {
-  name = var.project_name
-}
-
 resource "edge_object_bucket" "storage" {
   count = local.use_embedded_bucket ? 1 : 0
   name  = local.storage_bucket_name
+  spec  = {}
 }
 
-resource "edge_worker_bundle" "worker" {
-  name = "${var.project_name}-bundle-${local.worker_bundle_revision}"
-  spec = {
-    artifact = local.worker_artifact
-  }
-
-  lifecycle {
-    create_before_destroy = true
-  }
-}
-
-resource "edge_worker_version" "worker" {
-  name                      = local.worker_version_name
+resource "edge_worker" "worker" {
+  name                      = var.project_name
   private_inputs_wo         = length(local.worker_private_names) > 0 ? local.worker_private_inputs : null
   private_inputs_wo_version = length(local.worker_private_names) > 0 ? var.private_inputs_version : null
 
   spec = {
-    worker = {
-      resource_uid = edge_module_worker.worker.id
+    compatibility_date  = "2026-04-01"
+    compatibility_flags = ["global_fetch_strictly_public"]
+
+    code = {
+      manifest = local.worker_artifact
     }
-    bundle = {
-      resource_uid = edge_worker_bundle.worker.id
-    }
-    handlers                = local.worker_handlers
-    vars_json               = jsonencode(local.worker_vars)
-    required_sensitive_vars = local.worker_private_names
-    bucket_bindings = local.use_embedded_bucket ? [{
-      name     = "BUCKET"
-      resource = { resource_uid = edge_object_bucket.storage[0].id }
-    }] : []
+
+    vars             = local.worker_vars
+    required_secrets = local.worker_private_names
+
+    bindings = local.use_embedded_bucket ? {
+      buckets = {
+        BUCKET = { resource_uid = edge_object_bucket.storage[0].id }
+      }
+    } : null
   }
 
   lifecycle {
-    create_before_destroy = true
-
     precondition {
       condition     = var.allow_unauthenticated_access || local.has_oidc
       error_message = "Office UI requires OIDC (takosumi_accounts_issuer_url + takosumi_accounts_client_id) unless allow_unauthenticated_access = true."
@@ -177,32 +150,4 @@ resource "edge_worker_version" "worker" {
       error_message = "takosumi_accounts_redirect_uri must equal <app_url>/api/auth/callback when app_url is set."
     }
   }
-}
-
-resource "edge_worker_deployment" "worker" {
-  name = "${var.project_name}-deployment"
-  spec = {
-    worker = {
-      resource_uid = edge_module_worker.worker.id
-    }
-    versions = [
-      {
-        worker_version = {
-          resource_uid = edge_worker_version.worker.id
-        }
-        weight = 10000
-      },
-    ]
-  }
-}
-
-resource "edge_worker_endpoint" "worker" {
-  name = "${var.project_name}-endpoint"
-  spec = {
-    worker = {
-      resource_uid = edge_module_worker.worker.id
-    }
-  }
-
-  depends_on = [edge_worker_deployment.worker]
 }

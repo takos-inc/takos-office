@@ -1,8 +1,8 @@
 mock_provider "edge" {
-  mock_resource "edge_worker_endpoint" {
+  mock_resource "edge_worker" {
     defaults = {
-      hostname = "v1-mockoffice.apps.takoserver.com"
-      url      = "https://v1-mockoffice.apps.takoserver.com/"
+      hostname = "v2-mockoffice.apps.takoserver.com"
+      url      = "https://v2-mockoffice.apps.takoserver.com/"
     }
   }
 }
@@ -33,15 +33,13 @@ run "embedded_bucket_oidc_install_succeeds" {
   }
 
   assert {
-    condition     = edge_module_worker.worker.name == "demo-office" && length(edge_object_bucket.storage) == 1 && length(random_bytes.app_session_secret) == 1 && length(random_bytes.mcp_auth_token) == 1
-    error_message = "1-tap Edge install must provision an embedded ObjectBucket, session secret, and fail-closed MCP token."
+    condition     = edge_worker.worker.name == "demo-office" && length(edge_object_bucket.storage) == 1 && length(random_bytes.app_session_secret) == 1 && length(random_bytes.mcp_auth_token) == 1
+    error_message = "1-tap Edge 2.0.0 install must provision an embedded ObjectBucket, session secret, and fail-closed MCP token."
   }
 
   assert {
     condition = (
-      length(edge_worker_version.worker.spec.bucket_bindings) == 1 &&
-      one(edge_worker_version.worker.spec.bucket_bindings).name == "BUCKET" &&
-      one(edge_worker_version.worker.spec.bucket_bindings).resource.resource_uid == edge_object_bucket.storage[0].id &&
+      edge_worker.worker.spec.bindings.buckets.BUCKET.resource_uid == edge_object_bucket.storage[0].id &&
       output.storage_bucket_id == edge_object_bucket.storage[0].id
     )
     error_message = "Embedded Edge ObjectBucket must be bound as BUCKET."
@@ -49,11 +47,11 @@ run "embedded_bucket_oidc_install_succeeds" {
 
   assert {
     condition = (
-      jsondecode(edge_worker_version.worker.spec.vars_json).TAKOS_NATIVE_RENDERING == "0" &&
-      jsondecode(edge_worker_version.worker.spec.vars_json).APP_CAPSULE_ID == "cap_office_demo" &&
-      jsondecode(edge_worker_version.worker.spec.vars_json).APP_WORKSPACE_ID == "ws_office_demo" &&
-      jsondecode(edge_worker_version.worker.spec.vars_json).TAKOS_SPACE_ID == "ws_office_demo" &&
-      toset(edge_worker_version.worker.spec.required_sensitive_vars) == toset(["APP_SESSION_SECRET", "MCP_AUTH_TOKEN"])
+      edge_worker.worker.spec.vars.TAKOS_NATIVE_RENDERING == "0" &&
+      edge_worker.worker.spec.vars.APP_CAPSULE_ID == "cap_office_demo" &&
+      edge_worker.worker.spec.vars.APP_WORKSPACE_ID == "ws_office_demo" &&
+      edge_worker.worker.spec.vars.TAKOS_SPACE_ID == "ws_office_demo" &&
+      toset(edge_worker.worker.spec.required_secrets) == toset(["APP_SESSION_SECRET", "MCP_AUTH_TOKEN"])
     )
     error_message = "Embedded bucket OIDC install must wire workspace/capsule IDs and write-only secrets."
   }
@@ -72,33 +70,33 @@ run "runtime_storage_oidc_install_succeeds" {
   }
 
   assert {
-    condition     = edge_module_worker.worker.name == "demo-office" && length(edge_object_bucket.storage) == 0 && length(random_bytes.app_session_secret) == 1 && length(random_bytes.mcp_auth_token) == 0
+    condition     = edge_worker.worker.name == "demo-office" && length(edge_object_bucket.storage) == 0 && length(random_bytes.app_session_secret) == 1 && length(random_bytes.mcp_auth_token) == 0
     error_message = "Runtime storage mode with explicit app_url must omit embedded bucket and rely on Interface OAuth."
   }
 
   assert {
     condition = (
-      jsondecode(edge_worker_version.worker.spec.vars_json).TAKOS_NATIVE_RENDERING == "0" &&
-      jsondecode(edge_worker_version.worker.spec.vars_json).TAKOSUMI_CONTROL_API_URL == "https://api.takosumi.com" &&
-      jsondecode(edge_worker_version.worker.spec.vars_json).APP_CAPSULE_ID == "cap_office_demo" &&
-      jsondecode(edge_worker_version.worker.spec.vars_json).APP_WORKSPACE_ID == "ws_office_demo" &&
-      jsondecode(edge_worker_version.worker.spec.vars_json).TAKOS_SPACE_ID == "ws_office_demo" &&
-      toset(edge_worker_version.worker.spec.required_sensitive_vars) == toset(["APP_SESSION_SECRET"])
+      edge_worker.worker.spec.vars.TAKOS_NATIVE_RENDERING == "0" &&
+      edge_worker.worker.spec.vars.TAKOSUMI_CONTROL_API_URL == "https://api.takosumi.com" &&
+      edge_worker.worker.spec.vars.APP_CAPSULE_ID == "cap_office_demo" &&
+      edge_worker.worker.spec.vars.APP_WORKSPACE_ID == "ws_office_demo" &&
+      edge_worker.worker.spec.vars.TAKOS_SPACE_ID == "ws_office_demo" &&
+      toset(edge_worker.worker.spec.required_secrets) == toset(["APP_SESSION_SECRET"])
     )
     error_message = "Runtime storage variables and APP_SESSION_SECRET must be wired cleanly."
   }
 
   assert {
     condition = (
-      length(output.edge_resource_ids) == 5 &&
+      length(output.edge_resource_ids) == 1 &&
       output.storage_bucket_id == null &&
-      output.launch_url == "https://v1-mockoffice.apps.takoserver.com/" &&
+      output.launch_url == "https://v2-mockoffice.apps.takoserver.com/" &&
       output.mcp_url == "https://office.takos.jp/mcp" &&
       output.docs_url == "https://office.takos.jp/docs" &&
       output.slide_url == "https://office.takos.jp/slide" &&
       output.sheet_url == "https://office.takos.jp/sheet"
     )
-    error_message = "All 5 Edge resources and Office URL outputs must resolve cleanly."
+    error_message = "Edge Worker resource and Office URL outputs must resolve cleanly."
   }
 }
 
@@ -116,7 +114,7 @@ run "standalone_storage_and_explicit_secrets_keep_random_empty" {
   }
 
   assert {
-    condition     = length(edge_object_bucket.storage) == 0 && length(random_bytes.app_session_secret) == 0 && length(random_bytes.mcp_auth_token) == 0 && toset(edge_worker_version.worker.spec.required_sensitive_vars) == toset(["MCP_AUTH_TOKEN", "OBJECT_STORAGE_ACCESS_TOKEN"])
+    condition     = length(edge_object_bucket.storage) == 0 && length(random_bytes.app_session_secret) == 0 && length(random_bytes.mcp_auth_token) == 0 && toset(edge_worker.worker.spec.required_secrets) == toset(["MCP_AUTH_TOKEN", "OBJECT_STORAGE_ACCESS_TOKEN"])
     error_message = "Standalone storage and MCP tokens must be delivered write-only without random_bytes."
   }
 }
@@ -131,7 +129,7 @@ run "rejects_partial_standalone_storage_configuration" {
   }
 
   expect_failures = [
-    edge_worker_version.worker,
+    edge_worker.worker,
   ]
 }
 
@@ -145,6 +143,6 @@ run "rejects_missing_auth_without_explicit_opt_in" {
   }
 
   expect_failures = [
-    edge_worker_version.worker,
+    edge_worker.worker,
   ]
 }
