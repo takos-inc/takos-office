@@ -1,18 +1,20 @@
 import { expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 
 const root = new URL("../../", import.meta.url);
-const text = await readFile(
-  new URL(".well-known/takosumi.json", root),
-  "utf8",
-);
+const text = await readFile(new URL(".well-known/takosumi.json", root), "utf8");
 const manifest = JSON.parse(text) as RepositoryManifest;
 const options = JSON.parse(
   await readFile(new URL("install-options.json", root), "utf8"),
 ) as { options: Array<{ source: { path: string } }> };
 const moduleSources: Record<string, string> = {
-  "deploy/takoform-v1": await readFile(new URL("deploy/takoform-v1/main.tf", root), "utf8"),
+  "deploy/takoform-v1": await readFile(
+    new URL("deploy/takoform-v1/main.tf", root),
+    "utf8",
+  ),
   "deploy/takoform-edge-v2": await readFile(
     new URL("deploy/takoform-edge-v2/variables.tf", root),
     "utf8",
@@ -24,7 +26,10 @@ const moduleSources: Record<string, string> = {
   ),
 };
 const moduleOutputs: Record<string, string> = {
-  "deploy/takoform-v1": await readFile(new URL("deploy/takoform-v1/outputs.tf", root), "utf8"),
+  "deploy/takoform-v1": await readFile(
+    new URL("deploy/takoform-v1/outputs.tf", root),
+    "utf8",
+  ),
   "deploy/takoform-edge-v2": await readFile(
     new URL("deploy/takoform-edge-v2/outputs.tf", root),
     "utf8",
@@ -35,12 +40,14 @@ const moduleOutputs: Record<string, string> = {
     "utf8",
   ),
 };
+const edgeWorkerManifestBytes = await readFile(
+  new URL("deploy/takoform-edge-v2/artifacts/worker-manifest.json", root),
+);
 const edgeWorkerManifest = JSON.parse(
-  await readFile(
-    new URL("deploy/takoform-edge-v2/artifacts/worker-manifest.json", root),
-    "utf8",
-  ),
-) as { files: Array<{ path: string; url: string; sha256: string }> };
+  edgeWorkerManifestBytes.toString("utf8"),
+) as {
+  files: Array<{ path: string; url: string; sha256: string }>;
+};
 const edgeWorkerArtifactPaths = [
   "index.mjs",
   "assets-docs.mjs",
@@ -53,6 +60,19 @@ const edgeWorkerArtifacts = await Promise.all(
   ),
 );
 
+function readPinnedRawBlob(url: string): Buffer {
+  const parsed = new URL(url);
+  const [, owner, repo, commit, ...path] = parsed.pathname.split("/");
+  expect(parsed.origin).toBe("https://raw.githubusercontent.com");
+  expect(owner).toBe("takos-inc");
+  expect(repo).toBe("takos-office");
+  expect(commit).toMatch(/^[0-9a-f]{40}$/u);
+  return execFileSync("git", ["show", `${commit}:${path.join("/")}`], {
+    cwd: fileURLToPath(root),
+    maxBuffer: 64 * 1024 * 1024,
+  });
+}
+
 test("Takos Office publishes a closed Repository manifest", () => {
   expect(Object.keys(manifest).sort()).toEqual([
     "apiVersion",
@@ -63,7 +83,9 @@ test("Takos Office publishes a closed Repository manifest", () => {
   expect(manifest.kind).toBe("Repository");
   expect(Object.keys(manifest.install)).toEqual(["modules"]);
   expect(manifest.install.defaultModule).toBeUndefined();
-  expect(options.options.some((option) => option.source.path === ".")).toBe(true);
+  expect(options.options.some((option) => option.source.path === ".")).toBe(
+    true,
+  );
   expect(Object.keys(manifest.install.modules)).toEqual([
     ".",
     "deploy/takoform",
@@ -85,33 +107,66 @@ test("Edge v2 bundles use commit-pinned URLs and matching file digests", () => {
     expect(file.url).toMatch(
       /^https:\/\/raw\.githubusercontent\.com\/takos-inc\/takos-office\/[0-9a-f]{40}\/deploy\/takoform-edge-v2\/artifacts\/worker\//u,
     );
+    expect(
+      createHash("sha256").update(readPinnedRawBlob(file.url)).digest("hex"),
+    ).toBe(file.sha256);
   });
   expect(moduleSources["deploy/takoform-edge-v2"]).toMatch(
     /default\s+=\s+"https:\/\/raw\.githubusercontent\.com\/takos-inc\/takos-office\/[0-9a-f]{40}\/deploy\/takoform-edge-v2\/artifacts\/worker-manifest\.json"/u,
   );
+  const workerManifestUrl = moduleSources["deploy/takoform-edge-v2"].match(
+    /variable "worker_manifest_url" \{[\s\S]*?default\s+=\s+"([^"]+)"/u,
+  )?.[1];
+  expect(workerManifestUrl).toBeDefined();
+  expect(
+    createHash("sha256")
+      .update(readPinnedRawBlob(workerManifestUrl!))
+      .digest("hex"),
+  ).toBe(createHash("sha256").update(edgeWorkerManifestBytes).digest("hex"));
 });
 
 test("root context IDs are explicit noneditable data declarations for existing strings", () => {
   const rootModule = manifest.install.modules["."]!;
-  const derived = rootModule.inputs.filter((input) =>
-    input.source.kind === "workspace_id" || input.source.kind === "capsule_id"
+  const derived = rootModule.inputs.filter(
+    (input) =>
+      input.source.kind === "workspace_id" ||
+      input.source.kind === "capsule_id",
   );
-  expect(derived.map((input) => [input.name, input.source.kind, input.type])).toEqual([
+  expect(
+    derived.map((input) => [input.name, input.source.kind, input.type]),
+  ).toEqual([
     ["object_storage_workspace_id", "workspace_id", "string"],
     ["app_capsule_id", "capsule_id", "string"],
   ]);
   for (const input of derived) {
-    expect(Object.keys(input).sort()).toEqual(["label", "name", "source", "type"]);
+    expect(Object.keys(input).sort()).toEqual([
+      "label",
+      "name",
+      "source",
+      "type",
+    ]);
     expect(Object.keys(input.source)).toEqual(["kind"]);
-    expect(variableBlock(moduleSources["."]!, input.name)).toMatch(/\n\s+type\s+=\s+string\b/);
+    expect(variableBlock(moduleSources["."]!, input.name)).toMatch(
+      /\n\s+type\s+=\s+string\b/,
+    );
   }
-  expect(rootModule.inputs.filter((input) => input.source.kind === "user").map((input) => input.name))
-    .not.toContain("object_storage_workspace_id");
-  expect(rootModule.inputs.filter((input) => input.source.kind === "user").map((input) => input.name))
-    .not.toContain("app_capsule_id");
-  expect(manifest.install.modules["deploy/takoform"]!.inputs.filter((input) =>
-    input.source.kind === "workspace_id" || input.source.kind === "capsule_id"
-  )).toEqual([]);
+  expect(
+    rootModule.inputs
+      .filter((input) => input.source.kind === "user")
+      .map((input) => input.name),
+  ).not.toContain("object_storage_workspace_id");
+  expect(
+    rootModule.inputs
+      .filter((input) => input.source.kind === "user")
+      .map((input) => input.name),
+  ).not.toContain("app_capsule_id");
+  expect(
+    manifest.install.modules["deploy/takoform"]!.inputs.filter(
+      (input) =>
+        input.source.kind === "workspace_id" ||
+        input.source.kind === "capsule_id",
+    ),
+  ).toEqual([]);
 });
 
 test("the advertised root delivers all four public OIDC registration fields", () => {
@@ -142,11 +197,13 @@ test("the Cloudflare option uses module defaults for deployment switches", () =>
     "enable_cloudflare_resources",
     "enable_cloudflare_worker_script",
   ]) {
-    expect(module.inputs).toContainEqual(expect.objectContaining({
-      name,
-      source: { kind: "module_default" },
-      type: "boolean",
-    }));
+    expect(module.inputs).toContainEqual(
+      expect.objectContaining({
+        name,
+        source: { kind: "module_default" },
+        type: "boolean",
+      }),
+    );
     expect(variableBlock(moduleSources["."]!, name)).toMatch(
       /\n\s+default\s+=\s+null\b/,
     );
@@ -155,8 +212,10 @@ test("the Cloudflare option uses module defaults for deployment switches", () =>
 
 test("the root requests one Suite launcher and the unified MCP for the installer", () => {
   const interfaces = manifest.install.modules["."]!.interfaces ?? [];
-  const launchers = interfaces.filter((entry) =>
-    entry.spec.type === "interface.ui.surface" && entry.spec.document.launcher
+  const launchers = interfaces.filter(
+    (entry) =>
+      entry.spec.type === "interface.ui.surface" &&
+      entry.spec.document.launcher,
   );
   const mcps = interfaces.filter((entry) => entry.spec.type === "mcp.server");
   expect(launchers).toHaveLength(1);
@@ -166,34 +225,41 @@ test("the root requests one Suite launcher and the unified MCP for the installer
     outputName: "launch_url",
     outputType: "url",
   });
-  expect(launchers[0]?.bindingRequests).toEqual([{
-    key: "installer",
-    subject: { source: "installing_principal" },
-    permissions: ["ui.open"],
-    delivery: { type: "none" },
-  }]);
+  expect(launchers[0]?.bindingRequests).toEqual([
+    {
+      key: "installer",
+      subject: { source: "installing_principal" },
+      permissions: ["ui.open"],
+      delivery: { type: "none" },
+    },
+  ]);
   expect(mcps[0]?.spec.inputs?.endpoint).toEqual({
     source: "output",
     outputName: "mcp_url",
     outputType: "url",
   });
-  expect(mcps[0]?.bindingRequests).toEqual([{
-    key: "installer",
-    subject: { source: "installing_principal" },
-    permissions: ["mcp.invoke"],
-    delivery: { type: "oauth2" },
-  }]);
+  expect(mcps[0]?.bindingRequests).toEqual([
+    {
+      key: "installer",
+      subject: { source: "installing_principal" },
+      permissions: ["mcp.invoke"],
+      delivery: { type: "oauth2" },
+    },
+  ]);
 });
 
 test("Interface requests resolve ordinary outputs from their selected module", () => {
   for (const [path, module] of Object.entries(manifest.install.modules)) {
-    const outputs = new Set(Array.from(
-      moduleOutputs[path]!.matchAll(/output\s+"([^"]+)"\s*\{/g),
-      (match) => match[1],
-    ));
+    const outputs = new Set(
+      Array.from(
+        moduleOutputs[path]!.matchAll(/output\s+"([^"]+)"\s*\{/g),
+        (match) => match[1],
+      ),
+    );
     for (const entry of module.interfaces ?? []) {
       for (const input of Object.values(entry.spec.inputs ?? {})) {
-        if (input.source === "output") expect(outputs.has(input.outputName)).toBe(true);
+        if (input.source === "output")
+          expect(outputs.has(input.outputName)).toBe(true);
       }
     }
   }
@@ -271,17 +337,23 @@ interface RepositoryModule {
     interface?: { type: string; version: string };
     permissions?: string[];
     delivery?: { type: string };
-    deliver?: { variables?: Record<string, string>; bindings?: Record<string, string> };
+    deliver?: {
+      variables?: Record<string, string>;
+      bindings?: Record<string, string>;
+    };
   }>;
   interfaces?: Array<{
     spec: {
       type: string;
       document: { launcher?: boolean };
-      inputs?: Record<string, {
-        source: string;
-        outputName: string;
-        outputType: string;
-      }>;
+      inputs?: Record<
+        string,
+        {
+          source: string;
+          outputName: string;
+          outputType: string;
+        }
+      >;
     };
     bindingRequests?: Array<{
       key: string;
@@ -292,36 +364,75 @@ interface RepositoryModule {
   }>;
 }
 
-
 test("root requests app-shared storage with a runtime-read OAuth grant and explicit API URL", () => {
   const module = manifest.install.modules["."]!;
-  expect(module.requires?.find(entry => entry.kind === "identity.oidc")?.scopes)
-    .toEqual(["openid", "profile", "email", "capsules:read"]);
-  expect(module.requires?.filter(entry => entry.kind === "interface.consume")).toEqual([{
-    kind: "interface.consume", key: "storage",
-    interface: { type: "storage.object", version: "1" },
-    permissions: ["storage.object.list", "storage.object.read", "storage.object.write", "storage.object.delete"],
-    delivery: { type: "oauth2.app-data.v1" },
-  }]);
-  expect(module.inputs).toContainEqual(expect.objectContaining({
-    name: "takosumi_control_api_url", source: { kind: "user" }, type: "string",
-    required: false, advanced: false,
-  }));
-  expect(variableBlock(moduleSources["."]!, "takosumi_control_api_url")).toMatch(/default\s+=\s+""/);
+  expect(
+    module.requires?.find((entry) => entry.kind === "identity.oidc")?.scopes,
+  ).toEqual(["openid", "profile", "email", "capsules:read"]);
+  expect(
+    module.requires?.filter((entry) => entry.kind === "interface.consume"),
+  ).toEqual([
+    {
+      kind: "interface.consume",
+      key: "storage",
+      interface: { type: "storage.object", version: "1" },
+      permissions: [
+        "storage.object.list",
+        "storage.object.read",
+        "storage.object.write",
+        "storage.object.delete",
+      ],
+      delivery: { type: "oauth2.app-data.v1" },
+    },
+  ]);
+  expect(module.inputs).toContainEqual(
+    expect.objectContaining({
+      name: "takosumi_control_api_url",
+      source: { kind: "user" },
+      type: "string",
+      required: false,
+      advanced: false,
+    }),
+  );
+  expect(
+    variableBlock(moduleSources["."]!, "takosumi_control_api_url"),
+  ).toMatch(/default\s+=\s+""/);
   expect(moduleSources["."]).toContain('name = "TAKOSUMI_CONTROL_API_URL"');
-  expect(moduleSources["."]).toContain('text = local.takosumi_control_api_url');
+  expect(moduleSources["."]).toContain("text = local.takosumi_control_api_url");
 });
 
-
 test("the current Host option declares a source-built module with private runtime binding names", () => {
-  expect(options.options.some(option => option.source.path === "deploy/takoform-v1")).toBe(true);
+  expect(
+    options.options.some(
+      (option) => option.source.path === "deploy/takoform-v1",
+    ),
+  ).toBe(true);
   const module = manifest.install.modules["deploy/takoform-v1"]!;
-  expect(module.interfaces?.map(entry => entry.spec.type)).toEqual(["interface.ui.surface"]);
+  expect(module.interfaces?.map((entry) => entry.spec.type)).toEqual([
+    "interface.ui.surface",
+  ]);
   expect(moduleOutputs["deploy/takoform-v1"]).not.toMatch(/output\s+"mcp_url"/);
-  expect(module.requires?.find(entry => entry.kind === "identity.oidc")).toMatchObject({
+  expect(
+    module.requires?.find((entry) => entry.kind === "identity.oidc"),
+  ).toMatchObject({
     scopes: ["openid", "profile", "email", "capsules:read"],
-    deliver: { bindings: { issuerUrl: "OIDC_ISSUER_URL", clientId: "OIDC_CLIENT_ID", ownerSubject: "OIDC_OWNER_SUB", redirectUri: "OIDC_REDIRECT_URI" } },
+    deliver: {
+      bindings: {
+        issuerUrl: "OIDC_ISSUER_URL",
+        clientId: "OIDC_CLIENT_ID",
+        ownerSubject: "OIDC_OWNER_SUB",
+        redirectUri: "OIDC_REDIRECT_URI",
+      },
+    },
   });
-  expect(module.inputs.filter(input => ["capsule_id", "workspace_id"].includes(input.source.kind))
-    .map(input => [input.name, input.source.kind])).toEqual([["app_capsule_id", "capsule_id"], ["app_workspace_id", "workspace_id"]]);
+  expect(
+    module.inputs
+      .filter((input) =>
+        ["capsule_id", "workspace_id"].includes(input.source.kind),
+      )
+      .map((input) => [input.name, input.source.kind]),
+  ).toEqual([
+    ["app_capsule_id", "capsule_id"],
+    ["app_workspace_id", "workspace_id"],
+  ]);
 });
