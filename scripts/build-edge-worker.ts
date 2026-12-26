@@ -24,9 +24,20 @@ const tempEntryFile = new URL(
   import.meta.url,
 );
 
-const DEFAULT_BASE_URL =
-  process.env.EDGE_V2_ARTIFACT_BASE_URL?.replace(/\/+$/u, "") ||
-  "https://raw.githubusercontent.com/takos-inc/takos-office/main/deploy/takoform-edge-v2/artifacts/worker";
+const DEFAULT_BASE_URL = process.env.EDGE_V2_ARTIFACT_BASE_URL?.replace(
+  /\/+$/u,
+  "",
+);
+if (
+  !DEFAULT_BASE_URL ||
+  !/^https:\/\/raw\.githubusercontent\.com\/takos-inc\/takos-office\/[0-9a-f]{40}\/deploy\/takoform-edge-v2\/artifacts\/worker$/u.test(
+    DEFAULT_BASE_URL,
+  )
+) {
+  throw new Error(
+    "EDGE_V2_ARTIFACT_BASE_URL must pin the immutable raw GitHub artifact directory to a 40-character source commit SHA",
+  );
+}
 
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 128 * 1024 * 1024;

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 const root = new URL("../../", import.meta.url);
@@ -34,6 +35,23 @@ const moduleOutputs: Record<string, string> = {
     "utf8",
   ),
 };
+const edgeWorkerManifest = JSON.parse(
+  await readFile(
+    new URL("deploy/takoform-edge-v2/artifacts/worker-manifest.json", root),
+    "utf8",
+  ),
+) as { files: Array<{ path: string; url: string; sha256: string }> };
+const edgeWorkerArtifactPaths = [
+  "index.mjs",
+  "assets-docs.mjs",
+  "assets-slide.mjs",
+  "assets-sheet.mjs",
+] as const;
+const edgeWorkerArtifacts = await Promise.all(
+  edgeWorkerArtifactPaths.map((path) =>
+    readFile(new URL(`deploy/takoform-edge-v2/artifacts/worker/${path}`, root)),
+  ),
+);
 
 test("Takos Office publishes a closed Repository manifest", () => {
   expect(Object.keys(manifest).sort()).toEqual([
@@ -55,6 +73,22 @@ test("Takos Office publishes a closed Repository manifest", () => {
   for (const option of options.options) {
     expect(manifest.install.modules[option.source.path]).toBeDefined();
   }
+});
+
+test("Edge v2 bundles use commit-pinned URLs and matching file digests", () => {
+  expect(edgeWorkerManifest.files).toHaveLength(edgeWorkerArtifactPaths.length);
+  edgeWorkerManifest.files.forEach((file, index) => {
+    expect(file.path).toBe(edgeWorkerArtifactPaths[index]);
+    expect(file.sha256).toBe(
+      createHash("sha256").update(edgeWorkerArtifacts[index]!).digest("hex"),
+    );
+    expect(file.url).toMatch(
+      /^https:\/\/raw\.githubusercontent\.com\/takos-inc\/takos-office\/[0-9a-f]{40}\/deploy\/takoform-edge-v2\/artifacts\/worker\//u,
+    );
+  });
+  expect(moduleSources["deploy/takoform-edge-v2"]).toMatch(
+    /default\s+=\s+"https:\/\/raw\.githubusercontent\.com\/takos-inc\/takos-office\/[0-9a-f]{40}\/deploy\/takoform-edge-v2\/artifacts\/worker-manifest\.json"/u,
+  );
 });
 
 test("root context IDs are explicit noneditable data declarations for existing strings", () => {

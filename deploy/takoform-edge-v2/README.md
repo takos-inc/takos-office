@@ -13,10 +13,12 @@ Because `scripts/build-edge-worker.ts` bundles all three Vite SPAs (Docs, Slides
 
 ```bash
 bun run build:spa
-bun scripts/build-edge-worker.ts
+EDGE_V2_ARTIFACT_BASE_URL=https://raw.githubusercontent.com/takos-inc/takos-office/<artifact-commit>/deploy/takoform-edge-v2/artifacts/worker \\
+  bun scripts/build-edge-worker.ts
 ```
 
 This emits `deploy/takoform-edge-v2/artifacts/worker/*.mjs` and `deploy/takoform-edge-v2/artifacts/worker-manifest.json` (`moduleType: "esm"`).
+The script requires a 40-character source commit SHA in the artifact URL. Commit the generated worker files first, regenerate the manifest with that commit SHA, then commit the manifest and point `worker_manifest_url` at the immutable raw URL for that manifest commit. Update `worker_manifest_sha256` to the exact manifest bytes. Do not use `main` or `HEAD` for either URL.
 
 ## CLI quickstart
 
