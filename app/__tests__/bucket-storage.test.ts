@@ -2,14 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { createOfficeApp } from "../server.ts";
 import type { OfficeObjectBucketBinding } from "../shared/runtime-storage.ts";
 
-function stripEtagQuotes(etag: string): string {
-  const trimmed = etag.trim();
-  if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-}
-
 function createMockEdgeBucket(): OfficeObjectBucketBinding {
   const store = new Map<
     string,
@@ -53,13 +45,17 @@ function createMockEdgeBucket(): OfficeObjectBucketBinding {
         }
       }
       const existing = store.get(key);
-      if (options?.onlyIf?.etagDoesNotMatch === "*" && existing) {
+      for (const tag of Object.values(options?.onlyIf ?? {})) {
+        if (tag?.includes('"')) throw new TypeError("R2 conditional ETags must be unquoted");
+      }
+      if (existing && (options?.onlyIf?.etagDoesNotMatch === "*" ||
+        existing.etag === options?.onlyIf?.etagDoesNotMatch)) {
         return null;
       }
       if (
         options?.onlyIf?.etagMatches !== undefined &&
         (!existing ||
-          existing.etag !== stripEtagQuotes(options.onlyIf.etagMatches))
+          existing.etag !== options.onlyIf.etagMatches)
       ) {
         return null;
       }
@@ -255,6 +251,24 @@ describe("embedded Edge ObjectBucket storage", () => {
       body: JSON.stringify({ v: 2 }),
     });
     expect(updated.status).toBe(200);
+    expect(updated.headers.get("etag")).toBe('"v2"');
+    for (const header of [etag1!, 'W/"v2"', '"v1", "v2"', '"*"', "", '"v2', "v2"]) {
+      const refused = await fetchImpl("https://bucket.internal/o/doc.json", {
+        method: "PUT", headers: { "if-match": header }, body: "stale",
+      });
+      expect(refused.status).toBe(412);
+    }
+    const duplicate = await fetchImpl("https://bucket.internal/o/doc.json", {
+      method: "PUT", headers: { "if-none-match": '"v2"' }, body: "duplicate",
+    });
+    expect(duplicate.status).toBe(412);
+    const invalidDelete = await fetchImpl("https://bucket.internal/o/doc.json", {
+      method: "DELETE", headers: { "if-match": 'W/"v2"' },
+    });
+    expect(invalidDelete.status).toBe(412);
+    const saved = await fetchImpl("https://bucket.internal/o/doc.json");
+    expect(saved.headers.get("etag")).toBe('"v2"');
+    expect(await saved.json()).toEqual({ v: 2 });
 
     const manifestBytes = await readFile(
       new URL(

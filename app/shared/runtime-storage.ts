@@ -86,13 +86,12 @@ export function hasOfficeStorage(env: RuntimeEnv): boolean {
   );
 }
 
-function stripEtagQuotes(etag: string): string {
-  const trimmed = etag.trim();
-  const unweak = trimmed.startsWith("W/") ? trimmed.slice(2).trim() : trimmed;
-  if (unweak.startsWith('"') && unweak.endsWith('"') && unweak.length >= 2) {
-    return unweak.slice(1, -1);
-  }
-  return unweak;
+// Office emits a single strong HTTP entity tag for the stored revision.
+// R2's structured condition expects the opaque value, without HTTP quotes.
+// Never turn a weak tag, a list or a quoted wildcard into a broader condition.
+function bucketEtag(raw: string): string | undefined {
+  const match = /^"([!#-~]+)"$/u.exec(raw.trim());
+  return match && match[1] !== "*" ? match[1] : undefined;
 }
 
 function formatHttpEtag(found: OfficeObjectBucketObject): string | undefined {
@@ -164,8 +163,18 @@ export function createBucketStorageFetch(
     if (method === "PUT") {
       const contentType =
         headers.get("content-type") ?? "application/json; charset=utf-8";
-      const ifMatch = headers.get("if-match") ?? undefined;
-      const ifNoneMatch = headers.get("if-none-match") ?? undefined;
+      const match = headers.get("if-match");
+      const none = headers.get("if-none-match");
+      const ifMatch = match === null ? undefined : bucketEtag(match);
+      const ifNoneMatch =
+        none === null ? undefined : none === "*" ? "*" : bucketEtag(none);
+      if (
+        (match !== null && !ifMatch) ||
+        (none !== null && !ifNoneMatch) ||
+        (match !== null && none !== null)
+      ) {
+        return new Response("Precondition Failed", { status: 412 });
+      }
       const bodyText =
         typeof init.body === "string"
           ? init.body
@@ -199,9 +208,11 @@ export function createBucketStorageFetch(
         const current = await bucket.head(key);
         if (!current) return new Response(null, { status: 404 });
         const currentEtag = formatHttpEtag(current);
+        const expected = bucketEtag(ifMatch);
         if (
           !currentEtag ||
-          stripEtagQuotes(currentEtag) !== stripEtagQuotes(ifMatch)
+          !expected ||
+          bucketEtag(currentEtag) !== expected
         ) {
           return new Response("Precondition Failed", { status: 412 });
         }
