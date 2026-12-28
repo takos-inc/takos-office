@@ -39,8 +39,10 @@ import { SpreadsheetStore } from "./sheet/src/spreadsheet-store.ts";
 
 import { createOfficeMcpServer } from "./mcp.ts";
 import {
-  createMcpRequestHandler,
+  authorizeMcpRequest,
+  handleAuthorizedMcpRequest,
   mcpAuthMisconfigured,
+  type McpAuthOptions,
 } from "./shared/mcp-factory.ts";
 import {
   canonicalInterfaceResourceUri,
@@ -250,18 +252,19 @@ export function createOfficeApp(
   });
 
   // ---- Unified office MCP (docs + slide + sheet) ----
-  const mcpHandlers = new Map<
-    string,
-    (request: Request) => Promise<Response>
-  >();
+  const mcpAuthOptions: McpAuthOptions = {
+    authToken: envValue(env, "MCP_AUTH_TOKEN"),
+    allowUnauthenticated: envFlagEnabled(env, "MCP_ALLOW_UNAUTHENTICATED"),
+    ...(interfaceOAuth ? { interfaceOAuth } : {}),
+  };
 
-  app.all("/mcp", (c) => {
+  app.all("/mcp", async (c) => {
     if (envValue(env, "APP_CAPSULE_ID") && !managedWorkspaceId) {
       return c.json({ error: "app_storage_namespace_not_configured" }, 503);
     }
     const configError = mcpAuthMisconfigured(
-      envValue(env, "MCP_AUTH_TOKEN"),
-      envFlagEnabled(env, "MCP_ALLOW_UNAUTHENTICATED"),
+      mcpAuthOptions.authToken,
+      mcpAuthOptions.allowUnauthenticated,
       interfaceOAuthConfigured,
     );
     if (configError) return configError;
@@ -276,48 +279,39 @@ export function createOfficeApp(
         403,
       );
     }
+    const authResponse = await authorizeMcpRequest(c.req.raw, mcpAuthOptions);
+    if (authResponse) return authResponse;
+
     const spaceId = managedWorkspaceId ?? requestedSpaceId ?? defaultSpaceId;
     if (!mcpStorageToken && !bucketStorage) return storageUnavailable(c);
     if (!spaceId) return c.json({ error: "space_id is required" }, 400);
 
-    let handler = mcpHandlers.get(spaceId);
-    if (!handler) {
-      // MCP retains its explicitly configured legacy storage route or the
-      // Worker's own bound Edge ObjectBucket. An invocation bearer is never
-      // substituted for a browser app session or used as fallback.
-      const client = mcpStorageToken
-        ? createTakosStorageClient(
-            configuredStorageUrl || "http://localhost:8787",
-            mcpStorageToken,
-            spaceId,
-            envValue(env, "OBJECT_STORAGE_KEY_PREFIX") ?? "",
-            { fetchImpl: options.storageFetch },
-          )
-        : createOfficeStorageClient(env, undefined, spaceId, options);
-      const docsStore = new TakosDocumentStore(client);
-      const slideStore = createPresentationStore(client);
-      const sheetStore = new SpreadsheetStore(client);
-      handler = createMcpRequestHandler(
-        (signal) =>
-          createOfficeMcpServer({
-            docsStore,
-            slideStore,
-            sheetStore,
-            nativeRendering: nativeRenderingEnabled(env),
-            signal,
-          }),
-        {
-          authToken: envValue(env, "MCP_AUTH_TOKEN"),
-          allowUnauthenticated: envFlagEnabled(
-            env,
-            "MCP_ALLOW_UNAUTHENTICATED",
-          ),
-          ...(interfaceOAuth ? { interfaceOAuth } : {}),
-        },
-      );
-      mcpHandlers.set(spaceId, handler);
-    }
-    return handler(c.req.raw);
+    // MCP retains its explicitly configured legacy storage route or the
+    // Worker's own bound Edge ObjectBucket. An invocation bearer is never
+    // substituted for a browser app session or used as fallback.
+    // Construct stores per authorized request so untrusted space_id values
+    // never grow a process-lifetime handler cache.
+    const client = mcpStorageToken
+      ? createTakosStorageClient(
+          configuredStorageUrl || "http://localhost:8787",
+          mcpStorageToken,
+          spaceId,
+          envValue(env, "OBJECT_STORAGE_KEY_PREFIX") ?? "",
+          { fetchImpl: options.storageFetch },
+        )
+      : createOfficeStorageClient(env, undefined, spaceId, options);
+    const docsStore = new TakosDocumentStore(client);
+    const slideStore = createPresentationStore(client);
+    const sheetStore = new SpreadsheetStore(client);
+    return handleAuthorizedMcpRequest(c.req.raw, (signal) =>
+      createOfficeMcpServer({
+        docsStore,
+        slideStore,
+        sheetStore,
+        nativeRendering: nativeRenderingEnabled(env),
+        signal,
+      }),
+    );
   });
 
   // ---- Mount editor sub-apps (UI + /api/* + /files/:id under each prefix) ----

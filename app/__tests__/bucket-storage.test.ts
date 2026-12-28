@@ -283,4 +283,54 @@ describe("embedded Edge ObjectBucket storage", () => {
     const sha = createHash("sha256").update(manifestBytes).digest("hex");
     expect(variablesTf).toContain(`default     = "${sha}"`);
   });
+
+  test("standalone BUCKET-backed /mcp rejects unauthenticated arbitrary space_id before touching BUCKET", async () => {
+    let bucketCalls = 0;
+    const rawBucket = createMockEdgeBucket();
+    const countedBucket: OfficeObjectBucketBinding = {
+      head: (key) => { bucketCalls += 1; return rawBucket.head(key); },
+      get: (key) => { bucketCalls += 1; return rawBucket.get(key); },
+      put: (key, body, options) => { bucketCalls += 1; return rawBucket.put(key, body, options); },
+      delete: (key) => { bucketCalls += 1; return rawBucket.delete(key); },
+      list: (options) => { bucketCalls += 1; return rawBucket.list(options); },
+    };
+    const env = {
+      ALLOW_UNAUTHENTICATED_ACCESS: "1",
+      MCP_AUTH_TOKEN: "test-mcp-token-0123456789abcdef",
+      TAKOS_SPACE_ID: "ws_edge_demo",
+      BUCKET: countedBucket,
+    } as unknown as Record<string, string | undefined>;
+    const { app } = createOfficeApp(env);
+
+    for (let i = 0; i < 50; i += 1) {
+      const res = await app.fetch(
+        new Request(`https://office.example/mcp?space_id=unauth-${i}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        }),
+      );
+      expect(res.status).toBe(401);
+    }
+    expect(bucketCalls).toBe(0);
+
+    const authed = await app.fetch(
+      new Request("https://office.example/mcp?space_id=ws_custom", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer test-mcp-token-0123456789abcdef",
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "docs_list", arguments: {} },
+        }),
+      }),
+    );
+    expect(authed.status).toBe(200);
+    expect(bucketCalls).toBeGreaterThan(0);
+  });
 });
