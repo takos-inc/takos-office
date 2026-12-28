@@ -19,7 +19,7 @@ const APPS: AppDef[] = [
   {
     app: "docs",
     label: "Documents",
-    href: "/docs",
+    href: "/docs/",
     accent: "#2563eb",
     desc: "Write notes, docs and reports",
     icon:
@@ -28,7 +28,7 @@ const APPS: AppDef[] = [
   {
     app: "slide",
     label: "Slides",
-    href: "/slide",
+    href: "/slide/",
     accent: "#c2410c",
     desc: "Build and present decks",
     icon:
@@ -37,7 +37,7 @@ const APPS: AppDef[] = [
   {
     app: "sheet",
     label: "Sheets",
-    href: "/sheet",
+    href: "/sheet/",
     accent: "#15803d",
     desc: "Crunch numbers in a spreadsheet",
     icon:

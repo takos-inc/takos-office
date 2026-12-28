@@ -5,9 +5,9 @@ import { withCurrentSpaceId } from "../../../shared/lib/space-id.ts";
 type AppKey = "docs" | "slide" | "sheet";
 
 const APPS: { key: AppKey; path: string; labelKey: "officeDocs" | "officeSlides" | "officeSheets" }[] = [
-  { key: "docs", path: "/docs", labelKey: "officeDocs" },
-  { key: "slide", path: "/slide", labelKey: "officeSlides" },
-  { key: "sheet", path: "/sheet", labelKey: "officeSheets" },
+  { key: "docs", path: "/docs/", labelKey: "officeDocs" },
+  { key: "slide", path: "/slide/", labelKey: "officeSlides" },
+  { key: "sheet", path: "/sheet/", labelKey: "officeSheets" },
 ];
 
 // The slide app is the current Office app, so the "Slides" switch link is active.

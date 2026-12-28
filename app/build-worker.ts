@@ -179,6 +179,11 @@ function withManagedWorkerDefaults(env) {
 export default {
   fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if ((request.method === "GET" || request.method === "HEAD") &&
+        EDITORS.some((editor) => url.pathname === "/" + editor)) {
+      url.pathname += "/";
+      return Response.redirect(url.toString(), 308);
+    }
     if (isAppRoute(url.pathname)) {
       const runtimeEnv = withManagedWorkerDefaults(env);
       return getApp(runtimeEnv).fetch(request, runtimeEnv, ctx);
@@ -314,6 +319,26 @@ for (const [method, path] of [
     throw new Error(
       `Built worker answered ${method} ${path} with ${response.status} ${response.headers.get("content-type")}; expected 404`,
     );
+  }
+}
+for (const editor of editors) {
+  for (const method of ["GET", "HEAD"] as const) {
+    const response = await probed.default.fetch(
+      new Request(`https://takos-office.invalid/${editor}?space_id=qa%2Fone&new=1`, {
+        method,
+        headers: { accept: "text/html" },
+      }),
+      {},
+      {},
+    );
+    if (
+      response.status !== 308 ||
+      response.headers.get("location") !==
+        `https://takos-office.invalid/${editor}/?space_id=qa%2Fone&new=1` ||
+      (await response.arrayBuffer()).byteLength !== 0
+    ) {
+      throw new Error(`Built worker did not canonicalize ${method} /${editor}`);
+    }
   }
 }
 const editorIndex = await probed.default.fetch(

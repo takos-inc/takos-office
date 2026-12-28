@@ -92,9 +92,9 @@ run "runtime_storage_oidc_install_succeeds" {
       output.storage_bucket_id == null &&
       output.launch_url == "https://v2-mockoffice.apps.takoserver.com/" &&
       output.mcp_url == "https://office.takos.jp/mcp" &&
-      output.docs_url == "https://office.takos.jp/docs" &&
-      output.slide_url == "https://office.takos.jp/slide" &&
-      output.sheet_url == "https://office.takos.jp/sheet"
+      output.docs_url == "https://office.takos.jp/docs/" &&
+      output.slide_url == "https://office.takos.jp/slide/" &&
+      output.sheet_url == "https://office.takos.jp/sheet/"
     )
     error_message = "Edge Worker resource and Office URL outputs must resolve cleanly."
   }

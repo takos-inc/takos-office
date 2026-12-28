@@ -19,18 +19,18 @@ output "mcp_url" {
 }
 
 output "docs_url" {
-  description = "Docs editor URL (/docs)."
-  value       = "${var.app_url != "" ? var.app_url : trimsuffix(edge_worker.worker.url, "/")}/docs"
+  description = "Docs editor URL (/docs/)."
+  value       = "${var.app_url != "" ? var.app_url : trimsuffix(edge_worker.worker.url, "/")}/docs/"
 }
 
 output "slide_url" {
-  description = "Slides editor URL (/slide)."
-  value       = "${var.app_url != "" ? var.app_url : trimsuffix(edge_worker.worker.url, "/")}/slide"
+  description = "Slides editor URL (/slide/)."
+  value       = "${var.app_url != "" ? var.app_url : trimsuffix(edge_worker.worker.url, "/")}/slide/"
 }
 
 output "sheet_url" {
-  description = "Sheets editor URL (/sheet)."
-  value       = "${var.app_url != "" ? var.app_url : trimsuffix(edge_worker.worker.url, "/")}/sheet"
+  description = "Sheets editor URL (/sheet/)."
+  value       = "${var.app_url != "" ? var.app_url : trimsuffix(edge_worker.worker.url, "/")}/sheet/"
 }
 
 output "edge_resource_ids" {

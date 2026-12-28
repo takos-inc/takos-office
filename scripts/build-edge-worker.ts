@@ -203,6 +203,11 @@ function withManagedWorkerDefaults(env) {
 export default {
   fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if ((request.method === "GET" || request.method === "HEAD") &&
+        EDITORS.some((editor) => url.pathname === "/" + editor)) {
+      url.pathname += "/";
+      return Response.redirect(url.toString(), 308);
+    }
     if (isAppRoute(url.pathname)) {
       const runtimeEnv = withManagedWorkerDefaults(env);
       return getApp(runtimeEnv).fetch(request, runtimeEnv, ctx);

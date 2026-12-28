@@ -26,9 +26,9 @@ interface AppLink {
 const CURRENT: AppKey = "docs";
 
 const APPS: AppLink[] = [
-  { key: "docs", href: "/docs", labelKey: "doc", icon: FileText },
-  { key: "slide", href: "/slide", labelKey: "slide", icon: Presentation },
-  { key: "sheet", href: "/sheet", labelKey: "sheet", icon: Sheet },
+  { key: "docs", href: "/docs/", labelKey: "doc", icon: FileText },
+  { key: "slide", href: "/slide/", labelKey: "slide", icon: Presentation },
+  { key: "sheet", href: "/sheet/", labelKey: "sheet", icon: Sheet },
 ];
 
 export default function OfficeNav() {

@@ -9,9 +9,9 @@ const APPS: {
   path: string;
   labelKey: "officeDocs" | "officeSlides" | "officeSheets";
 }[] = [
-  { key: "docs", path: "/docs", labelKey: "officeDocs" },
-  { key: "slide", path: "/slide", labelKey: "officeSlides" },
-  { key: "sheet", path: "/sheet", labelKey: "officeSheets" },
+  { key: "docs", path: "/docs/", labelKey: "officeDocs" },
+  { key: "slide", path: "/slide/", labelKey: "officeSlides" },
+  { key: "sheet", path: "/sheet/", labelKey: "officeSheets" },
 ];
 
 // The sheet app is the current Office app, so the "Sheets" switch link is active.
