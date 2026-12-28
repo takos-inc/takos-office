@@ -1,6 +1,7 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 
 import { createOfficeApp } from "../server.ts";
+import * as takosStorage from "../shared/lib/takos-storage.ts";
 
 const env = {
   ALLOW_UNAUTHENTICATED_ACCESS: "1",
@@ -271,4 +272,123 @@ test("Office shell root sets baseline security headers", async () => {
   expect(res.headers.get("x-content-type-options")).toBe("nosniff");
   expect(res.headers.get("x-frame-options")).toBe("DENY");
   expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+});
+
+test("standalone /mcp rejects unauthenticated requests with arbitrary space_id before allocating storage clients", async () => {
+  let storageCalls = 0;
+  const requestedPrefixes: string[] = [];
+  const { app } = createOfficeApp(env, {
+    storageFetch: async (input, init) => {
+      storageCalls += 1;
+      const url = new URL(String(input));
+      const prefix = url.searchParams.get("prefix");
+      if (prefix) {
+        requestedPrefixes.push(prefix);
+        return Response.json({ objects: [], truncated: false });
+      }
+      return init?.method === "PUT"
+        ? new Response(null, { status: 201, headers: { etag: '"empty-folder"' } })
+        : new Response(null, { status: 404 });
+    },
+  });
+
+  const clientSpy = spyOn(takosStorage, "createTakosStorageClient");
+  try {
+    // Flood with unique unauthenticated space_id values across GET and POST.
+    for (let i = 0; i < 100; i += 1) {
+      const spaceId = `unauth-space-${i}-${"x".repeat(64)}`;
+      const res = await app.request(
+        `https://office.example/mcp?space_id=${encodeURIComponent(spaceId)}`,
+        {
+          method: i % 2 === 0 ? "POST" : "GET",
+          headers: i % 3 === 0 ? { authorization: "Bearer wrong-token" } : {},
+          ...(i % 2 === 0 ? { body: "{}" } : {}),
+        },
+      );
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({ error: "Unauthorized" });
+    }
+    expect(clientSpy).toHaveBeenCalledTimes(0);
+    expect(storageCalls).toBe(0);
+
+    // Positive control: authenticated standalone /mcp still routes to caller space_id.
+    const authed = await app.request(
+      "https://office.example/mcp?space_id=workspace-b",
+      {
+        method: "POST",
+        headers: {
+          authorization: "Bearer standalone-mcp",
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "docs_list", arguments: {} },
+        }),
+      },
+    );
+    expect(authed.status).toBe(200);
+    expect(await authed.text()).not.toContain('"isError":true');
+    expect(clientSpy).toHaveBeenCalledTimes(1);
+    expect(requestedPrefixes).toContain("office/v1/records/workspace-b/");
+  } finally {
+    clientSpy.mockRestore();
+  }
+});
+
+test("Interface OAuth /mcp invokes UserInfo exactly once per authorized request", async () => {
+  let userInfoCalls = 0;
+  const { app } = createOfficeApp(
+    {
+      APP_URL: "https://office.example",
+      OIDC_ISSUER_URL: "https://accounts.example",
+      APP_WORKSPACE_ID: "workspace_a",
+      APP_CAPSULE_ID: "capsule_office",
+      OBJECT_STORAGE_API_URL: "https://storage.example/o",
+      OBJECT_STORAGE_ACCESS_TOKEN: "storage-call-token",
+      TAKOS_SPACE_ID: "workspace_a",
+    },
+    {
+      interfaceUserInfoFetch: async () => {
+        userInfoCalls += 1;
+        return Response.json({
+          token_use: "interface_oauth",
+          sub: "principal_office",
+          aud: "https://office.example/mcp",
+          scope: "mcp.invoke",
+          takosumi: {
+            workspace_id: "workspace_a",
+            capsule_id: "capsule_office",
+            interface_id: "interface_office_mcp",
+            interface_binding_id: "binding_office_mcp",
+            interface_resolved_revision: 4,
+          },
+        });
+      },
+    },
+  );
+  const res = await app.fetch(
+    new Request("https://office.example/mcp", {
+      method: "POST",
+      headers: {
+        accept: "application/json, text/event-stream",
+        authorization: "Bearer taksrv_single_check",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "office-test", version: "1.0.0" },
+        },
+      }),
+    }),
+  );
+  expect(res.status).toBe(200);
+  expect(userInfoCalls).toBe(1);
 });

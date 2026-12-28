@@ -106,7 +106,7 @@ export function mcpAuthMisconfigured(
   );
 }
 
-async function authorizeMcpRequest(
+export async function authorizeMcpRequest(
   request: Request,
   options: McpAuthOptions,
 ): Promise<Response | null> {
@@ -250,6 +250,31 @@ export function createAppMcpServer(config: AppMcpServerConfig): McpServer {
 }
 
 /**
+ * Handle an already-authorized MCP HTTP request with bounded JSON reads and
+ * the MCP Streamable HTTP transport.
+ */
+export async function handleAuthorizedMcpRequest(
+  request: Request,
+  createServer: (signal: AbortSignal) => McpServer,
+): Promise<Response> {
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+  });
+  const mcpServer = createServer(request.signal);
+  await mcpServer.connect(transport);
+
+  if (request.method !== "POST") {
+    return transport.handleRequest(request);
+  }
+
+  const bounded = await readBoundedJsonRequest(request);
+  if (bounded instanceof Response) return bounded;
+  return transport.handleRequest(bounded.request, {
+    parsedBody: bounded.body,
+  });
+}
+
+/**
  * Wrap an `McpServer` factory in a `Request -> Response` handler that
  * implements bearer auth, bounded JSON reads and the MCP Streamable HTTP
  * transport.
@@ -261,21 +286,6 @@ export function createMcpRequestHandler(
   return async (request: Request): Promise<Response> => {
     const authResponse = await authorizeMcpRequest(request, options);
     if (authResponse) return authResponse;
-
-    const transport = new WebStandardStreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-    });
-    const mcpServer = createServer(request.signal);
-    await mcpServer.connect(transport);
-
-    if (request.method !== "POST") {
-      return transport.handleRequest(request);
-    }
-
-    const bounded = await readBoundedJsonRequest(request);
-    if (bounded instanceof Response) return bounded;
-    return transport.handleRequest(bounded.request, {
-      parsedBody: bounded.body,
-    });
+    return handleAuthorizedMcpRequest(request, createServer);
   };
 }
