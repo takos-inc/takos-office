@@ -4,7 +4,7 @@
     {
       "path": "index.mjs",
       "url": "https://raw.githubusercontent.com/takos-inc/takos-office/main/deploy/takoform-edge-v2/artifacts/worker/index.mjs",
-      "sha256": "63127804fe4335db789b0cdb59e99286b26399bedb7897a8c3470ff690ce871c",
+      "sha256": "1b250a194ac76778b946162b3f3e99963e8e2de20965419fed66073c3a27a09c",
       "moduleType": "esm"
     },
     {
