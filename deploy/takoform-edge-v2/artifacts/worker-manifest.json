@@ -3,25 +3,25 @@
   "files": [
     {
       "path": "index.mjs",
-      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/b01138032d4023a22bb216b51d258c980e60723d/deploy/takoform-edge-v2/artifacts/worker/index.mjs",
-      "sha256": "7c26ee2281962da7ec15d21bf1e975035ba4a2a51b246c7707d120c568b2cd38",
+      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/a0683dddab856833daf67547dce2e97582965c86/deploy/takoform-edge-v2/artifacts/worker/index.mjs",
+      "sha256": "1d50ab320e3a35d4ac3a82d1baaf14647d435345cdd214fd4cf9392f07621aed",
       "moduleType": "esm"
     },
     {
       "path": "assets-docs.mjs",
-      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/b01138032d4023a22bb216b51d258c980e60723d/deploy/takoform-edge-v2/artifacts/worker/assets-docs.mjs",
+      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/a0683dddab856833daf67547dce2e97582965c86/deploy/takoform-edge-v2/artifacts/worker/assets-docs.mjs",
       "sha256": "4c0feffa7eca3c723ed5418e1bb278be7a564da6d846c5ffd783978850c9c60f",
       "moduleType": "esm"
     },
     {
       "path": "assets-slide.mjs",
-      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/b01138032d4023a22bb216b51d258c980e60723d/deploy/takoform-edge-v2/artifacts/worker/assets-slide.mjs",
+      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/a0683dddab856833daf67547dce2e97582965c86/deploy/takoform-edge-v2/artifacts/worker/assets-slide.mjs",
       "sha256": "dccc7204cc1459d327a3b56a29d8630030cbe7227c42a95ca4e249b1010a0351",
       "moduleType": "esm"
     },
     {
       "path": "assets-sheet.mjs",
-      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/b01138032d4023a22bb216b51d258c980e60723d/deploy/takoform-edge-v2/artifacts/worker/assets-sheet.mjs",
+      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/a0683dddab856833daf67547dce2e97582965c86/deploy/takoform-edge-v2/artifacts/worker/assets-sheet.mjs",
       "sha256": "3227401004a62c31c18907f8bd5a02bc8d8c14e9f174fee0d08a2994adf18aca",
       "moduleType": "esm"
     }
