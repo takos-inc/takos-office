@@ -92,6 +92,25 @@ test("Edge v2 bundles use commit-pinned URLs and matching file digests", () => {
   );
 });
 
+test("Edge v2 default pins the exact manifest bytes from an immutable commit", () => {
+  const source = moduleSources["deploy/takoform-edge-v2"]!;
+  const manifestUrl = source.match(
+    /variable "worker_manifest_url"[\s\S]*?default\s+=\s+"([^"]+)"/u,
+  )?.[1];
+  const manifestSha256 = source.match(
+    /variable "worker_manifest_sha256"[\s\S]*?default\s+=\s+"([0-9a-f]{64})"/u,
+  )?.[1];
+
+  expect(manifestUrl).toBe(
+    "https://raw.githubusercontent.com/takos-inc/takos-office/c8c14c086fdf010fdd45decb33921acc6f4ccaf3/deploy/takoform-edge-v2/artifacts/worker-manifest.json",
+  );
+  expect(manifestSha256).toBe(
+    createHash("sha256")
+      .update(JSON.stringify(edgeWorkerManifest, null, 2) + "\n")
+      .digest("hex"),
+  );
+});
+
 test("root context IDs are explicit noneditable data declarations for existing strings", () => {
   const rootModule = manifest.install.modules["."]!;
   const derived = rootModule.inputs.filter((input) =>
