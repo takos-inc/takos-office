@@ -25,7 +25,7 @@ variable "app_url" {
 variable "worker_manifest_url" {
   description = "Public HTTPS URL of the Worker/2.0.0 code JSON manifest containing Takos Office with embedded Docs/Slide/Sheet SPAs (direct HTTP 200, zero redirects, identity encoding)."
   type        = string
-  default     = "https://raw.githubusercontent.com/takos-inc/takos-office/b0d049c57b3f5ae83ee0a2acdb479d46447534be/deploy/takoform-edge-v2/artifacts/worker-manifest.json"
+  default     = "https://raw.githubusercontent.com/takos-inc/takos-office/f9695772cb69cd33623d26b7bcb19e34c94b8428/deploy/takoform-edge-v2/artifacts/worker-manifest.json"
   nullable    = false
 
   validation {
@@ -42,7 +42,7 @@ variable "worker_manifest_url" {
 variable "worker_manifest_sha256" {
   description = "Lowercase 64-hex SHA-256 digest of the Worker/2.0.0 code JSON manifest bytes."
   type        = string
-  default     = "faa13accd335afae58db48ceb0f92becd1c46b887ec7777ef8eddfd553f2be7a"
+  default     = "231c563ca60c0eef991c1147a068848a7f4112a5e7cc7ad0178faaeaf376673b"
   nullable    = false
 
   validation {
