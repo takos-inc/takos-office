@@ -59,6 +59,22 @@ test("unsafe formula hyperlinks are refused without refusing safe ordinary hyper
   expect((await importXlsx(await formula("https://example.com/"))).spreadsheet.sheets[0].cells.A1.computed).toBe("link");
 });
 
+test("external workbook references fail closed across quoted sheet names and operators", async () => {
+  const formula = (value: string) => withCells(`<row r="1"><c r="A1"><f>${value}</f><v>1</v></c></row>`);
+  await expect(importXlsx(await formula("A1+'C:\\reports\\[outside.xlsx]Sheet 1'!B2"))).rejects.toMatchObject({ code: "unsafe" });
+  await expect(importXlsx(await formula(`A1+'Sheet "quoted" [outside.xlsx]Sheet 1'!B2`))).rejects.toMatchObject({ code: "unsafe" });
+  await expect(importXlsx(await formula("SUM(A1, 'C:\\reports\\[outside.xlsx]Sheet 1'!B2)"))).rejects.toMatchObject({ code: "unsafe" });
+  await expect(importXlsx(await formula("A1+[outside.xlsx]Sheet1!B2"))).rejects.toMatchObject({ code: "unsafe" });
+});
+
+test("formula strings and quoted sheet names containing double quotes remain ordinary content", async () => {
+  const formula = `IF(A1="[outside.xlsx]Sheet!B2",'Sheet "quoted"'!A1,0)`;
+  const bytes = await withCells(`<row r="1"><c r="A1" t="inlineStr"><is><t>=not a formula</t></is></c><c r="B1"><f>${formula}</f><v>0</v></c></row>`);
+  const cells = (await importXlsx(bytes)).spreadsheet.sheets[0].cells;
+  expect(cells.A1).toMatchObject({ value: "=not a formula", valueType: "text" });
+  expect(cells.B1.value).toBe("=" + formula);
+});
+
 test("defined names remain symbolic metadata instead of being expanded or lost by the codec", async () => {
   const parts = await readOfficeArchive(new Uint8Array(await fixture("set_row01.xlsx")));
   const workbook = new TextDecoder().decode(parts.get("xl/workbook.xml"));

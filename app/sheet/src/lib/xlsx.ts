@@ -17,10 +17,47 @@ export interface ImportedSpreadsheet { spreadsheet: Spreadsheet; hasUnsupportedC
 
 function safeFormula(formula: string): void {
   // Quoted display strings are data; external workbooks and DDE are not.
-  const expression = formula.replace(/"(?:[^"]|"")*"/g, (literal) => " ".repeat(literal.length));
+  // Excel sheet names are quoted with apostrophes and may themselves contain
+  // double quotes. Consume those identifiers before parsing string literals so
+  // a quote in a sheet name cannot hide the rest of an external reference.
+  let expression = "";
+  for (let index = 0; index < formula.length;) {
+    const start = index, quote = formula[index];
+    if (quote === "'") {
+      index++;
+      let closed = false;
+      while (index < formula.length) {
+        if (formula[index] !== "'") { index++; continue; }
+        if (formula[index + 1] === "'") { index += 2; continue; }
+        index++; closed = true; break;
+      }
+      if (!closed) throw new OfficeFileError("unsupported");
+      const identifier = formula.slice(start, index);
+      // External workbook references are unsupported, including paths before
+      // [book] and references whose quoted sheet name contains a double quote.
+      if (formula[index] === "!" && /[\[\]]/.test(identifier)) throw new OfficeFileError("unsafe");
+      expression += " ".repeat(identifier.length);
+      continue;
+    }
+    if (quote === '"') {
+      index++;
+      let closed = false;
+      while (index < formula.length) {
+        if (formula[index] !== '"') { index++; continue; }
+        if (formula[index + 1] === '"') { index += 2; continue; }
+        index++; closed = true; break;
+      }
+      if (!closed) throw new OfficeFileError("unsupported");
+      expression += " ".repeat(index - start);
+      continue;
+    }
+    expression += formula[index++];
+  }
   if (/\b(?:WEBSERVICE|RTD|CALL|REGISTER\.ID|EXEC|IMAGE)\s*\(/i.test(expression)
-    || /\|/.test(expression.replace(/'(?:[^']|'')*'/g, "''"))
-    || /(?:^|[=,(+*/-])\s*'?\[[^\]]+\][^'!]*'?!/.test(expression)) throw new OfficeFileError("unsafe");
+    || /\|/.test(expression)
+    // Unquoted external references may carry a path before [book]. Requiring
+    // the following ! keeps ordinary structured table references supported.
+    || /\[[^\]\r\n]*\][^'!()[\],+*/=<>]*!/.test(expression)) throw new OfficeFileError("unsafe");
   for (const match of expression.matchAll(/\bHYPERLINK\s*\(/gi)) {
     const literal = /^\s*"((?:[^"]|"")*)"\s*[,;)]/.exec(formula.slice(match.index! + match[0].length));
     if (!literal) throw new OfficeFileError("unsupported");
