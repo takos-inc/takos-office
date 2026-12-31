@@ -11,6 +11,7 @@ import {
 import {
   createOfficeStorageClient,
   hasOfficeStorage,
+  officeStorageNamespace,
   usesRuntimeStorage,
   runtimeStorageErrorResponse,
   type OfficeStorageOptions,
@@ -40,8 +41,7 @@ export function createSlideAppFromEnv(
   options: OfficeStorageOptions = {},
 ) {
   const runtimeStorage = usesRuntimeStorage(env);
-  const defaultSpaceId = envValue(env, "TAKOS_SPACE_ID");
-  const managedWorkspaceId = envValue(env, "APP_WORKSPACE_ID");
+  const { defaultSpaceId, managedWorkspaceId, namespaceMissing } = officeStorageNamespace(env);
   const storageUnavailable = (c: Context) =>
     c.json({ error: "object_storage_not_configured" }, 503);
   const stores = new Map<string, ReturnType<typeof createPresentationStore>>();
@@ -75,6 +75,9 @@ export function createSlideAppFromEnv(
   ): ReturnType<typeof createPresentationStore> | Response => {
     const mismatch = workspaceMismatch(c);
     if (mismatch) return mismatch;
+    if (namespaceMissing) {
+      return c.json({ error: "app_storage_namespace_not_configured" }, 503);
+    }
     const spaceId = requestSpaceId(c);
     if (!spaceId) return c.json({ error: "space_id is required" }, 400);
     if (!hasOfficeStorage(env)) return storageUnavailable(c);

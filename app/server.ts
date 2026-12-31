@@ -27,6 +27,7 @@ import { createExcelAppFromEnv } from "./sheet/src/server.ts";
 import {
   createOfficeStorageClient,
   hasOfficeStorage,
+  officeStorageNamespace,
   usesBucketStorage,
   usesRuntimeStorage,
   runtimeStorageErrorResponse,
@@ -181,14 +182,9 @@ export function createOfficeApp(
   });
 
   // ---- Shared storage config ----
-  const defaultSpaceId =
-    envValue(env, "TAKOS_SPACE_ID") ?? (bucketStorage ? "default" : undefined);
-  // UI/storage ownership is independent of whether MCP Interface OAuth is
-  // enabled. A standalone bearer deployment may still be pinned to one
-  // Workspace and must not accept a caller-selected alternate owner.
-  // In App mode TAKOS_SPACE_ID is also a fixed data coordinate, never membership authority.
-  const managedWorkspaceId = envValue(env, "APP_WORKSPACE_ID") ??
-    (envValue(env, "APP_CAPSULE_ID") ? defaultSpaceId : undefined);
+  const { defaultSpaceId, managedWorkspaceId, namespaceMissing } = officeStorageNamespace(env);
+  const namespaceUnavailable = (c: Context) =>
+    c.json({ error: "app_storage_namespace_not_configured" }, 503);
   const storageUnavailable = (c: Context) =>
     c.json({ error: "object_storage_not_configured" }, 503);
 
@@ -232,6 +228,7 @@ export function createOfficeApp(
     const spaceId = resolveSpace(c);
     const unauthorized = await requireAppAuth(env, c.req.raw, { spaceId, fetchImpl: options.appUserInfoFetch });
     if (unauthorized) return unauthorized;
+    if (namespaceMissing) return namespaceUnavailable(c);
     if (!hasOfficeStorage(env)) return storageUnavailable(c);
     if (!spaceId) return c.json({ error: "space_id is required" }, 400);
     return officeItemsResponse(c, await collectOfficeItems(storesForSpace(spaceId, c.req.raw)));
@@ -244,6 +241,7 @@ export function createOfficeApp(
     const spaceId = resolveSpace(c);
     const unauthorized = await requireAppAuth(env, c.req.raw, { spaceId, fetchImpl: options.appUserInfoFetch });
     if (unauthorized) return unauthorized;
+    if (namespaceMissing) return namespaceUnavailable(c);
     if (!hasOfficeStorage(env)) return storageUnavailable(c);
     if (!spaceId) return c.json({ error: "space_id is required" }, 400);
     const q = c.req.query("q") ?? "";
@@ -259,9 +257,7 @@ export function createOfficeApp(
   };
 
   app.all("/mcp", async (c) => {
-    if (envValue(env, "APP_CAPSULE_ID") && !managedWorkspaceId) {
-      return c.json({ error: "app_storage_namespace_not_configured" }, 503);
-    }
+    if (namespaceMissing) return namespaceUnavailable(c);
     const configError = mcpAuthMisconfigured(
       mcpAuthOptions.authToken,
       mcpAuthOptions.allowUnauthenticated,

@@ -86,6 +86,31 @@ export function hasOfficeStorage(env: RuntimeEnv): boolean {
   );
 }
 
+/**
+ * The deployment's storage namespace, shared by the suite and every editor.
+ * UI/storage ownership is independent of whether MCP Interface OAuth is
+ * enabled. A standalone bearer deployment may still be pinned to one
+ * Workspace and must not accept a caller-selected alternate owner.
+ * In App mode TAKOS_SPACE_ID is also a fixed data coordinate, never membership authority.
+ */
+export function officeStorageNamespace(env: RuntimeEnv): {
+  readonly defaultSpaceId: string | undefined;
+  readonly managedWorkspaceId: string | undefined;
+  /** App mode without a namespace to pin to: callers must not choose one. */
+  readonly namespaceMissing: boolean;
+} {
+  const defaultSpaceId =
+    envValue(env, "TAKOS_SPACE_ID") ?? (usesBucketStorage(env) ? "default" : undefined);
+  const appMode = envValue(env, "APP_CAPSULE_ID") !== undefined;
+  const managedWorkspaceId =
+    envValue(env, "APP_WORKSPACE_ID") ?? (appMode ? defaultSpaceId : undefined);
+  return {
+    defaultSpaceId,
+    managedWorkspaceId,
+    namespaceMissing: appMode && !managedWorkspaceId,
+  };
+}
+
 // Office emits a single strong HTTP entity tag for the stored revision.
 // R2's structured condition expects the opaque value, without HTTP quotes.
 // Never turn a weak tag, a list or a quoted wildcard into a broader condition.

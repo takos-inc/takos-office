@@ -63,6 +63,72 @@ test("managed owner rejects a caller-selected Workspace on every UI API", async 
   expect(await docs.json()).toEqual({ error: "workspace_owner_mismatch" });
 });
 
+const CONTENT_ROUTES = [
+  "/api/office/items",
+  "/api/office/search",
+  "/docs/api/documents",
+  "/slide/api/presentations",
+  "/sheet/api/spreadsheets",
+];
+
+test("an app without APP_WORKSPACE_ID stays pinned to its configured namespace on every content API", async () => {
+  const emptyBucket = {
+    head: async () => null,
+    get: async () => null,
+    put: async () => ({ httpEtag: '"empty-folder"' }),
+    delete: async () => {},
+    list: async () => ({ objects: [], truncated: false }),
+  };
+  const bucketEnv = {
+    ALLOW_UNAUTHENTICATED_ACCESS: "1",
+    APP_CAPSULE_ID: "office_app",
+    BUCKET: emptyBucket,
+  } as unknown as Record<string, string | undefined>;
+  for (const [appEnv, own] of [
+    [{ ...env, APP_CAPSULE_ID: "office_app" }, "workspace-a"],
+    [bucketEnv, "default"],
+  ] as const) {
+    const requested: string[] = [];
+    const { app } = createOfficeApp(appEnv, appEnv === bucketEnv ? {} : {
+      storageFetch: async (input, init) => {
+        requested.push(String(input));
+        if (new URL(String(input)).searchParams.has("prefix")) {
+          return Response.json({ objects: [], truncated: false });
+        }
+        return init?.method === "PUT"
+          ? new Response(null, { status: 201, headers: { etag: '"empty-folder"' } })
+          : new Response(null, { status: 404 });
+      },
+    });
+    for (const path of CONTENT_ROUTES) {
+      for (const parameter of ["space_id", "spaceId"]) {
+        const denied = await app.request(`${path}?${parameter}=workspace-other`);
+        expect([path, denied.status]).toEqual([path, 403]);
+        expect(await denied.json()).toEqual({ error: "workspace_owner_mismatch" });
+      }
+      expect(requested).toEqual([]);
+      for (const query of ["", `?space_id=${own}`]) {
+        expect([path, (await app.request(path + query)).status]).toEqual([path, 200]);
+      }
+      requested.length = 0;
+    }
+  }
+});
+
+test("an app without any storage namespace does not let the caller choose one", async () => {
+  let calls = 0;
+  const { app } = createOfficeApp(
+    { ...env, APP_CAPSULE_ID: "office_app", TAKOS_SPACE_ID: undefined },
+    { storageFetch: async () => { calls += 1; return Response.json({ objects: [], truncated: false }); } },
+  );
+  for (const path of CONTENT_ROUTES) {
+    const response = await app.request(`${path}?space_id=workspace-other`);
+    expect([path, response.status]).toEqual([path, 503]);
+    expect(await response.json()).toEqual({ error: "app_storage_namespace_not_configured" });
+  }
+  expect(calls).toBe(0);
+});
+
 test("only the root worker owns MCP and readiness routes", async () => {
   const { app } = createOfficeApp(env);
   for (const path of [

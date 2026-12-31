@@ -10,6 +10,7 @@ import { DocumentConflictError, TakosDocumentStore } from "./document-store.ts";
 import {
   createOfficeStorageClient,
   hasOfficeStorage,
+  officeStorageNamespace,
   usesRuntimeStorage,
   runtimeStorageErrorResponse,
   type OfficeStorageOptions,
@@ -40,8 +41,7 @@ export function createDocsApp(
 ) {
   const runtimeStorage = usesRuntimeStorage(env);
   const token = envValue(env, "OBJECT_STORAGE_ACCESS_TOKEN");
-  const defaultSpaceId = envValue(env, "TAKOS_SPACE_ID");
-  const managedWorkspaceId = envValue(env, "APP_WORKSPACE_ID");
+  const { defaultSpaceId, managedWorkspaceId, namespaceMissing } = officeStorageNamespace(env);
   const storageUnavailable = (c: Context) =>
     c.json({ error: "object_storage_not_configured" }, 503);
 
@@ -74,6 +74,9 @@ export function createDocsApp(
   const storeForRequest = (c: Context): TakosDocumentStore | Response => {
     const mismatch = workspaceMismatch(c);
     if (mismatch) return mismatch;
+    if (namespaceMissing) {
+      return c.json({ error: "app_storage_namespace_not_configured" }, 503);
+    }
     const spaceId = requestSpaceId(c);
     if (!spaceId) {
       return c.json({ error: "space_id is required" }, 400);
