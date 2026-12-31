@@ -102,7 +102,7 @@ test("Edge v2 default pins the exact manifest bytes from an immutable commit", (
   )?.[1];
 
   expect(manifestUrl).toBe(
-    "https://raw.githubusercontent.com/takos-inc/takos-office/b4a8d66b27ac8c58006a870256461ed391255334/deploy/takoform-edge-v2/artifacts/worker-manifest.json",
+    "https://raw.githubusercontent.com/takos-inc/takos-office/9016a2ac2bd0578d5bd6cc2c6fc89aff1d360794/deploy/takoform-edge-v2/artifacts/worker-manifest.json",
   );
   expect(manifestSha256).toBe(
     createHash("sha256")
