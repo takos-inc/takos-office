@@ -3,26 +3,26 @@
   "files": [
     {
       "path": "index.mjs",
-      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/36eee10797885ad853e008d03b56000af5302d20/deploy/takoform-edge-v2/artifacts/worker/index.mjs",
-      "sha256": "3e213537b0bac4c0d2cf8d31d7b0d1e29a878621088394975d2cadea37bd2d0b",
+      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/efd7d85ea6d191e5ad6e0e70891a6cbbf059564f/deploy/takoform-edge-v2/artifacts/worker/index.mjs",
+      "sha256": "032ab34d8d8288544c364f57b5ae55a66db41241506b1ce9b1a7a816a4c4dd9a",
       "moduleType": "esm"
     },
     {
       "path": "assets-docs.mjs",
-      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/36eee10797885ad853e008d03b56000af5302d20/deploy/takoform-edge-v2/artifacts/worker/assets-docs.mjs",
-      "sha256": "16814a65209c93a7dbf6c75e9da61c5dd969455dc4609e304856d78b8767a371",
+      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/efd7d85ea6d191e5ad6e0e70891a6cbbf059564f/deploy/takoform-edge-v2/artifacts/worker/assets-docs.mjs",
+      "sha256": "2afb5cc57a18357ba6ede53e5ec5afd4deeb9805094c08fd1d259ae83d30dac3",
       "moduleType": "esm"
     },
     {
       "path": "assets-slide.mjs",
-      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/36eee10797885ad853e008d03b56000af5302d20/deploy/takoform-edge-v2/artifacts/worker/assets-slide.mjs",
+      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/efd7d85ea6d191e5ad6e0e70891a6cbbf059564f/deploy/takoform-edge-v2/artifacts/worker/assets-slide.mjs",
       "sha256": "dccc7204cc1459d327a3b56a29d8630030cbe7227c42a95ca4e249b1010a0351",
       "moduleType": "esm"
     },
     {
       "path": "assets-sheet.mjs",
-      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/36eee10797885ad853e008d03b56000af5302d20/deploy/takoform-edge-v2/artifacts/worker/assets-sheet.mjs",
-      "sha256": "a820f5eb960fca73cf32bf878faf19d66ac6fd912ae607fb4439b45c7f4af9fb",
+      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/efd7d85ea6d191e5ad6e0e70891a6cbbf059564f/deploy/takoform-edge-v2/artifacts/worker/assets-sheet.mjs",
+      "sha256": "561a101c361dcdeb217cfe1a85ef777a9f3a0bea8d134a18fdc3aef77009694d",
       "moduleType": "esm"
     }
   ]
