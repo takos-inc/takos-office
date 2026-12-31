@@ -3,25 +3,25 @@
   "files": [
     {
       "path": "index.mjs",
-      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/ed8c1cceb39c54f223cd34851004ff4ce3cb46f0/deploy/takoform-edge-v2/artifacts/worker/index.mjs",
-      "sha256": "a6cc0c0d4e75b41a10a080b6fe500760fc6e741f5b27467a3ed6338a0d56c638",
+      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/36eee10797885ad853e008d03b56000af5302d20/deploy/takoform-edge-v2/artifacts/worker/index.mjs",
+      "sha256": "3e213537b0bac4c0d2cf8d31d7b0d1e29a878621088394975d2cadea37bd2d0b",
       "moduleType": "esm"
     },
     {
       "path": "assets-docs.mjs",
-      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/ed8c1cceb39c54f223cd34851004ff4ce3cb46f0/deploy/takoform-edge-v2/artifacts/worker/assets-docs.mjs",
-      "sha256": "4c0feffa7eca3c723ed5418e1bb278be7a564da6d846c5ffd783978850c9c60f",
+      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/36eee10797885ad853e008d03b56000af5302d20/deploy/takoform-edge-v2/artifacts/worker/assets-docs.mjs",
+      "sha256": "16814a65209c93a7dbf6c75e9da61c5dd969455dc4609e304856d78b8767a371",
       "moduleType": "esm"
     },
     {
       "path": "assets-slide.mjs",
-      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/ed8c1cceb39c54f223cd34851004ff4ce3cb46f0/deploy/takoform-edge-v2/artifacts/worker/assets-slide.mjs",
+      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/36eee10797885ad853e008d03b56000af5302d20/deploy/takoform-edge-v2/artifacts/worker/assets-slide.mjs",
       "sha256": "dccc7204cc1459d327a3b56a29d8630030cbe7227c42a95ca4e249b1010a0351",
       "moduleType": "esm"
     },
     {
       "path": "assets-sheet.mjs",
-      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/ed8c1cceb39c54f223cd34851004ff4ce3cb46f0/deploy/takoform-edge-v2/artifacts/worker/assets-sheet.mjs",
+      "url": "https://raw.githubusercontent.com/takos-inc/takos-office/36eee10797885ad853e008d03b56000af5302d20/deploy/takoform-edge-v2/artifacts/worker/assets-sheet.mjs",
       "sha256": "a820f5eb960fca73cf32bf878faf19d66ac6fd912ae607fb4439b45c7f4af9fb",
       "moduleType": "esm"
     }
