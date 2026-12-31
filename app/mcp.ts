@@ -35,7 +35,7 @@ export function createOfficeMcpServer(deps: OfficeMcpServerDeps): McpServer {
   const nativeRendering = deps.nativeRendering ?? true;
   return createAppMcpServer({
     name: "takos-office",
-    version: "0.3.4",
+    version: "0.3.5",
     registerTools: (server) => {
       registerDocsTools(
         server,
