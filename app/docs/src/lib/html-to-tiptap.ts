@@ -9,6 +9,8 @@
  * Anything it does not recognise degrades to text, never to raw tags.
  */
 
+import { htmlBlocks, quotedTagEnd } from "./html-scan.ts";
+
 interface Mark {
   type: string;
   attrs?: Record<string, unknown>;
@@ -45,59 +47,70 @@ function decodeEntities(text: string): string {
     .replace(/&nbsp;/g, " ");
 }
 
-/** Parse inline HTML into TipTap text nodes, tracking a stack of active marks. */
+/** Parse inline HTML into TipTap text nodes, tracking the active marks. */
 function parseInline(html: string): Node[] {
   const nodes: Node[] = [];
-  const markStack: Mark[] = [];
-  const tagRe = /<\/?([a-z0-9]+)((?:[^>"']|"[^"]*"|'[^']*')*)\/?>/gi;
-  let lastIndex = 0;
+  // One entry per mark type, however deeply equal tags nest: a text node carries
+  // each mark once, so its size does not grow with the nesting depth.
+  const active = new Map<string, { mark: Mark; depth: number }>();
+  const tagName = /<(\/?)([a-z0-9]+)/iy;
+  const tagEnd = quotedTagEnd(html);
+  let textStart = 0;
 
   const pushText = (raw: string) => {
     if (!raw) return;
     const text = decodeEntities(raw);
     if (!text) return;
     const node: Node = { type: "text", text };
-    if (markStack.length) node.marks = markStack.map((m) => ({ ...m }));
+    if (active.size) node.marks = [...active.values()].map(({ mark }) => ({ ...mark }));
     nodes.push(node);
   };
 
-  let match: RegExpExecArray | null;
-  while ((match = tagRe.exec(html)) !== null) {
-    pushText(html.slice(lastIndex, match.index));
-    lastIndex = tagRe.lastIndex;
+  let open = -1;
+  while ((open = html.indexOf("<", open + 1)) >= 0) {
+    tagName.lastIndex = open;
+    const match = tagName.exec(html);
+    if (!match) continue;
+    const nameEnd = tagName.lastIndex;
+    const end = tagEnd(nameEnd);
+    if (end < 0) continue;
+    pushText(html.slice(textStart, open));
+    textStart = end + 1;
+    open = end;
 
-    const tag = match[1].toLowerCase();
-    const isClose = match[0].startsWith("</");
+    const tag = match[2].toLowerCase();
+    const isClose = match[1] !== "";
 
     if (tag === "br") {
       nodes.push({ type: "hardBreak" });
       continue;
     }
     if (tag === "a") {
-      if (isClose) {
-        const i = markStack.findIndex((m) => m.type === "link");
-        if (i >= 0) markStack.splice(i, 1);
-      } else {
-        const href = match[2].match(/href\s*=\s*"([^"]*)"|href\s*=\s*'([^']*)'/i);
-        markStack.push({
-          type: "link",
-          attrs: { href: href ? href[1] ?? href[2] ?? "" : "" },
+      // As in HTML, links do not nest: a new link ends the current one.
+      active.delete("link");
+      if (!isClose) {
+        const href = html.slice(nameEnd, end)
+          .match(/href\s*=\s*"([^"]*)"|href\s*=\s*'([^']*)'/i);
+        active.set("link", {
+          mark: { type: "link", attrs: { href: href ? href[1] ?? href[2] ?? "" : "" } },
+          depth: 1,
         });
       }
       continue;
     }
     const mark = INLINE_MARKS[tag];
     if (mark) {
-      if (isClose) {
-        const i = markStack.map((m) => m.type).lastIndexOf(mark.type);
-        if (i >= 0) markStack.splice(i, 1);
-      } else {
-        markStack.push(mark);
+      const current = active.get(mark.type);
+      if (!isClose) {
+        if (current) current.depth += 1;
+        else active.set(mark.type, { mark, depth: 1 });
+      } else if (current && --current.depth === 0) {
+        active.delete(mark.type);
       }
     }
     // Unknown inline tags are dropped (their text content is still emitted).
   }
-  pushText(html.slice(lastIndex));
+  pushText(html.slice(textStart));
   return nodes;
 }
 
@@ -117,15 +130,7 @@ function block(type: string, inner: string, attrs?: Record<string, unknown>): No
  */
 export function htmlToTiptapBlocks(html: string): Node[] | null {
   const blocks: Node[] = [];
-  const blockRe =
-    /<(h[1-6]|p|blockquote|pre|li)\b[^>]*>([\s\S]*?)<\/\1>/gi;
-  let match: RegExpExecArray | null;
-  let matchedAny = false;
-
-  while ((match = blockRe.exec(html)) !== null) {
-    matchedAny = true;
-    const tag = match[1].toLowerCase();
-    const inner = match[2];
+  for (const { tag, inner } of htmlBlocks(html, /<(h[1-6]|p|blockquote|pre|li)\b/iy)) {
     if (/^h[1-6]$/.test(tag)) {
       blocks.push(block("heading", inner, { level: Number(tag[1]) }));
     } else if (tag === "li") {
@@ -139,6 +144,5 @@ export function htmlToTiptapBlocks(html: string): Node[] | null {
     }
   }
 
-  if (!matchedAny) return null;
   return blocks.length ? blocks : null;
 }

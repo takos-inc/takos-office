@@ -1,3 +1,5 @@
+import { replaceTags } from "./html-scan.ts";
+
 /**
  * Extracts a concise plain-text snippet from TipTap JSON or plain/HTML text
  * content for document library preview cards.
@@ -34,7 +36,7 @@ export function extractDocumentPreview(
         : joined;
     }
   } catch {
-    const plain = raw.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    const plain = replaceTags(raw, " ").replace(/\s+/g, " ").trim();
     if (plain) {
       return plain.length > maxLength
         ? `${plain.slice(0, maxLength - 1)}…`

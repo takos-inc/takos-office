@@ -12,6 +12,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { DocumentStore } from "./document-store.ts";
+import { forwardSearch, replaceTags } from "./lib/html-scan.ts";
 import { htmlToTiptapBlocks } from "./lib/html-to-tiptap.ts";
 import {
   createDocsRuntimeCapabilityManifest,
@@ -153,13 +154,19 @@ function getSafeUrl(
 
 function sanitizeHtmlAttributes(tag: string, rawAttrs: string): string {
   const attrs: string[] = [];
-  const attrPattern =
-    /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
-  let match: RegExpExecArray | null;
+  // Name and value are separate expressions so that a name without a value is
+  // skipped whole instead of being retried from each of its characters.
+  const namePattern = /[a-zA-Z_:][-a-zA-Z0-9_:.]*/g;
+  const valuePattern = /\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/y;
+  let nameMatch: RegExpExecArray | null;
 
-  while ((match = attrPattern.exec(rawAttrs)) !== null) {
-    const name = match[1].toLowerCase();
-    const value = match[2] ?? match[3] ?? match[4] ?? "";
+  while ((nameMatch = namePattern.exec(rawAttrs)) !== null) {
+    valuePattern.lastIndex = namePattern.lastIndex;
+    const match = valuePattern.exec(rawAttrs);
+    if (!match) continue;
+    namePattern.lastIndex = valuePattern.lastIndex;
+    const name = nameMatch[0].toLowerCase();
+    const value = match[1] ?? match[2] ?? match[3] ?? "";
 
     if (tag === "a" && name === "href") {
       const href = getSafeUrl(value);
@@ -203,23 +210,30 @@ function sanitizeHtmlAttributes(tag: string, rawAttrs: string): string {
 export function sanitizeHtmlForExport(html: string): string {
   let result = "";
   let lastIndex = 0;
-  const tagPattern = /<\/?\s*([a-zA-Z][a-zA-Z0-9-]*)\b([^>]*)>/g;
-  let match: RegExpExecArray | null;
+  const tagName = /<(\/?)\s*([a-zA-Z][a-zA-Z0-9-]*)\b/y;
+  const nextTagEnd = forwardSearch((from) => html.indexOf(">", from));
+  let open = -1;
 
-  while ((match = tagPattern.exec(html)) !== null) {
-    result += escapeHtml(html.slice(lastIndex, match.index));
-    lastIndex = match.index + match[0].length;
+  while ((open = html.indexOf("<", open + 1)) >= 0) {
+    tagName.lastIndex = open;
+    const match = tagName.exec(html);
+    if (!match) continue;
+    const nameEnd = tagName.lastIndex;
+    const tagEnd = nextTagEnd(nameEnd);
+    if (tagEnd < 0) break;
+    result += escapeHtml(html.slice(lastIndex, open));
+    lastIndex = tagEnd + 1;
+    open = tagEnd;
 
-    const tag = match[1].toLowerCase();
+    const tag = match[2].toLowerCase();
     if (!ALLOWED_HTML_TAGS.has(tag)) continue;
 
-    const isClosing = /^<\s*\//.test(match[0]);
-    if (isClosing) {
+    if (match[1]) {
       if (!VOID_HTML_TAGS.has(tag)) result += `</${tag}>`;
       continue;
     }
 
-    const attrs = sanitizeHtmlAttributes(tag, match[2] ?? "");
+    const attrs = sanitizeHtmlAttributes(tag, html.slice(nameEnd, tagEnd));
     result += `<${tag}${attrs}>`;
   }
 
@@ -357,15 +371,15 @@ export function documentContentToSafeHtml(content: string): string {
  */
 export function documentContentToPlainText(content: string): string {
   const html = documentContentToSafeHtml(content);
-  return html
+  const text = html
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/p>/gi, "\n\n")
     .replace(/<\/h[1-6]>/gi, "\n\n")
     .replace(/<\/li>/gi, "\n")
     .replace(/<\/tr>/gi, "\n")
     .replace(/<\/td>/gi, "\t")
-    .replace(/<\/th>/gi, "\t")
-    .replace(/<[^>]*>/g, "")
+    .replace(/<\/th>/gi, "\t");
+  return replaceTags(text, "")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
@@ -401,13 +415,13 @@ function plainTextToParagraphs(text: string): TiptapNode[] {
 
 /** Strip HTML to plain text, mirroring the docs_export_text normalization. */
 function htmlToPlainText(html: string): string {
-  return html
+  const text = html
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/p>/gi, "\n")
     .replace(/<\/h[1-6]>/gi, "\n")
     .replace(/<\/li>/gi, "\n")
-    .replace(/<\/tr>/gi, "\n")
-    .replace(/<[^>]*>/g, "")
+    .replace(/<\/tr>/gi, "\n");
+  return replaceTags(text, "")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
@@ -441,7 +455,8 @@ function loadDocModel(content: string): DocNode {
     }
   }
 
-  if (/<[a-z!/][^>]*>/i.test(content)) {
+  const firstTag = content.search(/<[a-z!/]/i);
+  if (firstTag >= 0 && content.indexOf(">", firstTag) >= 0) {
     const blocks = htmlToTiptapBlocks(content);
     if (blocks) return { type: "doc", content: blocks as TiptapNode[] };
     // No block structure: strip inline tags to text rather than show raw tags.
@@ -616,14 +631,17 @@ export function replaceTextInModel(
   // Rebuild each node's text once: drop matched characters and insert the
   // replacement at the node where each match STARTS (so a match spanning nodes
   // is placed in the first node and cleared from the rest).
+  // `ranges` is sorted, so each node starts at the first range still open.
   let nodeStart = 0;
+  let first = 0;
   for (const node of nodes) {
     const text = String(node.text ?? "");
     const nodeEnd = nodeStart + text.length;
     let out = "";
     let cur = nodeStart;
-    for (const { from, to } of ranges) {
-      if (to <= nodeStart || from >= nodeEnd) continue; // range outside node
+    while (first < ranges.length && ranges[first].to <= nodeStart) first += 1;
+    for (let i = first; i < ranges.length && ranges[i].from < nodeEnd; i += 1) {
+      const { from, to } = ranges[i];
       const copyEnd = Math.min(from, nodeEnd);
       if (copyEnd > cur) out += text.slice(cur - nodeStart, copyEnd - nodeStart);
       if (from >= nodeStart && from < nodeEnd) out += replace; // match starts here

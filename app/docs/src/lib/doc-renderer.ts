@@ -6,6 +6,7 @@
  */
 
 import { createCanvas } from "canvas";
+import { htmlBlocks, replaceTags } from "./html-scan.ts";
 
 interface RenderOptions {
   width?: number;
@@ -33,6 +34,8 @@ const LINE_HEIGHT_FACTOR = 1.5;
 const MARGIN_LEFT = 40;
 const MARGIN_TOP = 40;
 const MARGIN_RIGHT = 40;
+// Far wider than the largest page; the rest of such a word is never visible.
+const MAX_WORD_LENGTH = 4_096;
 
 /**
  * Render a document to a PNG buffer.
@@ -88,7 +91,7 @@ export function renderDocumentToBuffer(
       ctx.fillText("... (content continues below)", MARGIN_LEFT, cursorY);
       break;
     }
-    cursorY = renderBlock(ctx, block, MARGIN_LEFT, cursorY, maxTextWidth);
+    cursorY = renderBlock(ctx, block, MARGIN_LEFT, cursorY, maxTextWidth, height);
     cursorY += block.marginBottom;
   }
 
@@ -107,14 +110,12 @@ function parseHtmlToBlocks(html: string): Block[] {
   const normalized = html.replace(/<br\s*\/?>/gi, "\n");
 
   // Split into block-level elements
-  const blockPattern =
-    /<(h[1-6]|p|li|tr|div|blockquote)((?:\s[^>]*)?)>([\s\S]*?)<\/\1>/gi;
-  let match: RegExpExecArray | null;
+  const opening = /<(h[1-6]|p|li|tr|div|blockquote)(?=[\s>])/iy;
   let lastIndex = 0;
 
-  while ((match = blockPattern.exec(normalized)) !== null) {
+  for (const { tag, inner, start, end } of htmlBlocks(normalized, opening)) {
     // Handle any text between blocks
-    const between = normalized.slice(lastIndex, match.index).trim();
+    const between = normalized.slice(lastIndex, start).trim();
     if (between) {
       const stripped = stripTags(between).trim();
       if (stripped) {
@@ -134,12 +135,9 @@ function parseHtmlToBlocks(html: string): Block[] {
         });
       }
     }
-    lastIndex = match.index + match[0].length;
+    lastIndex = end;
 
-    const tag = match[1].toLowerCase();
-    const innerHtml = match[3];
-
-    const block = tagToBlock(tag, innerHtml);
+    const block = tagToBlock(tag, inner);
     blocks.push(block);
   }
 
@@ -288,8 +286,7 @@ function parseInlineRuns(html: string): TextRun[] {
 }
 
 function stripTags(html: string): string {
-  return html
-    .replace(/<[^>]*>/g, "")
+  return replaceTags(html, "")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
@@ -310,6 +307,7 @@ function renderBlock(
   x: number,
   y: number,
   maxWidth: number,
+  pageHeight: number,
 ): number {
   const effectiveX = x + block.indent;
   const effectiveWidth = maxWidth - block.indent;
@@ -336,6 +334,8 @@ function renderBlock(
     const lineHeight = run.fontSize * LINE_HEIGHT_FACTOR;
 
     for (const line of lines) {
+      // Nothing below the page is visible, so do not lay it out either.
+      if (cursorY > pageHeight) return cursorY;
       ctx.fillText(line, effectiveX, cursorY);
 
       // Underline
@@ -356,32 +356,34 @@ function renderBlock(
   return cursorY;
 }
 
-function wrapText(ctx: Ctx, text: string, maxWidth: number): string[] {
-  if (maxWidth <= 0) return [text];
+/** Yields wrapped lines on demand so callers can stop at the end of the page. */
+function* wrapText(ctx: Ctx, text: string, maxWidth: number): Generator<string> {
+  if (maxWidth <= 0) {
+    yield text;
+    return;
+  }
   const paragraphs = text.split("\n");
-  const lines: string[] = [];
 
   for (const paragraph of paragraphs) {
     if (paragraph.length === 0) {
-      lines.push("");
+      yield "";
       continue;
     }
     const words = paragraph.split(" ");
     let currentLine = "";
 
-    for (const word of words) {
+    for (const fullWord of words) {
+      const word = fullWord.slice(0, MAX_WORD_LENGTH);
       const testLine = currentLine ? `${currentLine} ${word}` : word;
       const metrics = ctx.measureText(testLine);
 
       if (metrics.width > maxWidth && currentLine) {
-        lines.push(currentLine);
+        yield currentLine;
         currentLine = word;
       } else {
         currentLine = testLine;
       }
     }
-    lines.push(currentLine);
+    yield currentLine;
   }
-
-  return lines;
 }
