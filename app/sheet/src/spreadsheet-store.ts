@@ -864,10 +864,13 @@ export class SpreadsheetStore {
         // prefixing an apostrophe before RFC-4180 quoting, so attacker- or
         // agent-controlled text like `=cmd|'/c calc'!A1` round-trips as inert
         // text instead of auto-executing when the export is opened.
-        if (/^[=+\-@\t\r]/.test(val)) {
+        if (/^[=+\-@\t\r\n]/.test(val)) {
           val = "'" + val;
         }
-        if (val.includes(",") || val.includes("\n") || val.includes('"')) {
+        // Every character that some reader takes as a row or column break is
+        // quoted, or the text after it would start an unguarded cell. A bare CR
+        // ends a row; `;` and tab separate columns in some locales and on paste.
+        if (/[",;\t\r\n]/.test(val)) {
           val = '"' + val.replace(/"/g, '""') + '"';
         }
         cols.push(val);

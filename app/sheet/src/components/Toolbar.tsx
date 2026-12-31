@@ -652,7 +652,7 @@ export const Toolbar: Component<ToolbarProps> = (props) => {
           <div
             class="h-4 w-4 rounded"
             style={{
-              background: fmt().bgColor ??
+              "background-color": fmt().bgColor ??
                 (theme() === "dark" ? "#404040" : "#e5e7eb"),
               border: theme() === "dark"
                 ? "1px solid #525252"

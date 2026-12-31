@@ -636,7 +636,7 @@ export default function Toolbar(props: ToolbarProps) {
               <div
                 class="w-3.5 h-1 rounded-sm mt-0.5"
                 style={{
-                  background: currentTextColor() ||
+                  "background-color": currentTextColor() ||
                     (theme() === "dark" ? "#e5e5e5" : "#202124"),
                 }}
               />

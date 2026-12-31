@@ -4,22 +4,25 @@ import type { JSONContent } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import Underline from "@tiptap/extension-underline";
-import TextAlign from "@tiptap/extension-text-align";
-import Color from "@tiptap/extension-color";
 import { FontSizeTextStyle } from "../lib/font-size-text-style";
 import Image from "@tiptap/extension-image";
-import Link from "@tiptap/extension-link";
 import Table from "@tiptap/extension-table";
 import TableRow from "@tiptap/extension-table-row";
 import TableCell from "@tiptap/extension-table-cell";
 import TableHeader from "@tiptap/extension-table-header";
-import Highlight from "@tiptap/extension-highlight";
 import TaskList from "@tiptap/extension-task-list";
 import TaskItem from "@tiptap/extension-task-item";
-import FontFamily from "@tiptap/extension-font-family";
 import Superscript from "@tiptap/extension-superscript";
 import Subscript from "@tiptap/extension-subscript";
 import CharacterCount from "@tiptap/extension-character-count";
+import {
+  SafeColor,
+  SafeFontFamily,
+  SafeHighlight,
+  SafeLink,
+  SafeTextAlign,
+  sanitizeNodeAttributes,
+} from "../lib/safe-attributes";
 import { useI18n } from "../i18n";
 
 interface EditorProps {
@@ -48,7 +51,7 @@ function parseEditorContent(content: string): JSONContent | undefined {
   if (!content) return undefined;
 
   try {
-    return JSON.parse(content) as JSONContent;
+    return sanitizeNodeAttributes(JSON.parse(content) as JSONContent);
   } catch {
     return {
       type: "doc",
@@ -79,16 +82,14 @@ export default function Editor(props: EditorProps) {
           placeholder: () => t("typeSomething"),
         }),
         Underline,
-        TextAlign.configure({
-          types: ["heading", "paragraph"],
-        }),
-        Color,
+        SafeTextAlign,
+        SafeColor,
         FontSizeTextStyle,
         Image.configure({
           inline: false,
           allowBase64: false,
         }),
-        Link.configure({
+        SafeLink.configure({
           openOnClick: false,
           validate: isSafeEditorUrl,
           HTMLAttributes: {
@@ -100,10 +101,10 @@ export default function Editor(props: EditorProps) {
         TableRow,
         TableCell,
         TableHeader,
-        Highlight.configure({ multicolor: true }),
+        SafeHighlight.configure({ multicolor: true }),
         TaskList,
         TaskItem.configure({ nested: true }),
-        FontFamily,
+        SafeFontFamily,
         Superscript,
         Subscript,
         CharacterCount,

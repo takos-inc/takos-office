@@ -10,6 +10,7 @@ import type {
 } from "../../../shared/lib/takos-storage.ts";
 import type { Spreadsheet } from "../types/index.ts";
 import { createServerApp } from "../server.ts";
+import { parseCsv } from "../lib/csv-parser.ts";
 
 function legacyCalculatedWorkbook(): Spreadsheet {
   // Legacy input shape; the old-Worker producer is independently exercised by
@@ -428,4 +429,25 @@ test("getSpreadsheet on a nonexistent id downloads no bodies", async () => {
   await rejects(() => store.getSpreadsheet("does-not-exist"), /not found/);
   // Resolved via folder metadata only — no full-folder body download.
   expect(counts.getContent).toEqual(0);
+});
+
+test("exportCsv keeps every cell in its own field, whatever line or column break it contains", async () => {
+  const values = [
+    "ok\r=1+1", "\r=1+1", "\n=1+1", "\r\n=1+1", "ok\r\n=1+1", "ok\n=1+1", "ok;=1+1", "ok\t=1+1", "\t=1+1",
+    "=text", "+1", "-1", "@name", "plain", "a,b", 'say "hi"\r=1+1',
+  ];
+  const cells = Object.fromEntries(values.map((value, row) => [`A${row + 1}`, { value, computed: value, valueType: "text" as const }]));
+  const storage = createMemoryStorage(), folder = storage.makeFile("takos-excel", "folder");
+  const book = makeSpreadsheet({ id: "csv", activeSheetId: "s", sheets: [{ id: "s", name: "S", cells, colWidths: {}, rowHeights: {} }] });
+  const file = storage.makeFile("csv.takossheet", "file", folder.id);
+  storage.files.set(file.id, file);
+  storage.content.set(file.id, JSON.stringify(book));
+
+  const csv = await new SpreadsheetStore(storage.client).exportCsv("csv", "s");
+  expect(parseCsv(csv)).toEqual(values.map((value) => [/^[=+\-@\t\r\n]/.test(value) ? `'${value}` : value]));
+  // Outside quotes, nothing but the row separators this export writes.
+  const outside = csv.replace(/"(?:[^"]|"")*"/g, "");
+  expect(outside).not.toMatch(/[\r;\t]/);
+  expect(outside.split("\n")).toHaveLength(values.length);
+  expect(csv.split("\n")).toContain("plain");
 });
