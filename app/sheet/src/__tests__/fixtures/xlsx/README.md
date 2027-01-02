@@ -11,5 +11,8 @@ notice is included in LICENSE. No individual author claim is made.
   date serial41287, bold headings and currency/date formats, B width15.7109375.
 - set_row01.xlsx: 7,069 bytes, SHA-256 `5254362c76dc7fafe5ad410e1fa4296e9dee9a5a51117c5cade5769bf145e06c`.
   Empty sheet with independent row heights; row2=1.5pt, row22=16.5pt.
+- table05.xlsx: 10,802 bytes, SHA-256 `0f75c74a1e9ca82ff58c8adbec3a43dab1451614809d64978d2825fb1402f34e`.
+  One sheet with a link in A1, a table in C3:F3, a picture and a comment with
+  its VML drawing; columns C to F are 11 wide.
 
 Immutable upstream: https://github.com/jmcnamara/XlsxWriter/tree/af5927c110cf01571046a3138600f63b256ea89a/xlsxwriter/test/comparison

@@ -1,6 +1,6 @@
 import mammoth from "mammoth/mammoth.browser.js";
 import { writeOfficeArchive, OfficeFileError } from "../../../shared/lib/office-archive.ts";
-import { readOfficePackage } from "../../../shared/lib/office-package.ts";
+import { checkedParts, readOfficePackage } from "../../../shared/lib/office-package.ts";
 import { htmlToOfficeDocument, rasterDataUrl, rasterInfo, MAX_RASTER_BYTES, type ImportedOfficeDocument } from "./docx-model.ts";
 
 const wordNamespaces = new Set(["http://schemas.openxmlformats.org/wordprocessingml/2006/main", "http://purl.oclc.org/ooxml/wordprocessingml/main"]);
@@ -8,7 +8,7 @@ const wordNamespaces = new Set(["http://schemas.openxmlformats.org/wordprocessin
 /** Pure file conversion, run in a disposable Worker by the UI. */
 export async function importDocx(bytes: Uint8Array, signal?: AbortSignal): Promise<ImportedOfficeDocument> {
   const packageData = await readOfficePackage(bytes, signal);
-  const {parts, mainPart, mainContentType} = packageData;
+  const {mainPart, mainContentType} = packageData;
   if (mainContentType !== "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml") throw new OfficeFileError("unsupported");
   const document = packageData.xmlParts.get(mainPart)!;
   if (document.documentElement?.localName !== "document" || !wordNamespaces.has(document.documentElement.namespaceURI ?? "")) throw new OfficeFileError("invalid");
@@ -21,7 +21,7 @@ export async function importDocx(bytes: Uint8Array, signal?: AbortSignal): Promi
       }
     }
   }
-  const canonical=await writeOfficeArchive(parts,signal);
+  const canonical=await writeOfficeArchive(checkedParts(packageData),signal);
   signal?.throwIfAborted();
   let imageBytes=0, imageError: unknown;
   const result=await mammoth.convertToHtml({arrayBuffer:Uint8Array.from(canonical).buffer},{
@@ -44,7 +44,7 @@ export async function importDocx(bytes: Uint8Array, signal?: AbortSignal): Promi
   if(result.messages.some(message=>message.type === "error")) throw new OfficeFileError("invalid");
   const converted=htmlToOfficeDocument(result.value);
   let title: string | undefined;
-  const core=parts.get("docProps/core.xml");
-  if(core) title=packageData.xmlParts.get("docProps/core.xml")!.getElementsByTagNameNS("http://purl.org/dc/elements/1.1/","title").item(0)?.textContent?.trim().slice(0,1000) || undefined;
+  const core=packageData.xmlParts.get("docProps/core.xml");
+  if(core) title=core.getElementsByTagNameNS("http://purl.org/dc/elements/1.1/","title").item(0)?.textContent?.trim().slice(0,1000) || undefined;
   return {...converted,...(title ? {title} : {}),hasUnsupportedContent:converted.hasUnsupportedContent || result.messages.some(message=>message.type === "warning")};
 }

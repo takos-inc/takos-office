@@ -51,6 +51,7 @@ test("an independent Word PNG imports as a validated embedded editor image", asy
 });
 
 import { writeOfficeArchive, OfficeFileError } from "../../../shared/lib/office-archive.ts";
+import { checkedParts, readOfficePackage } from "../../../shared/lib/office-package.ts";
 
 async function modifiedWord(change: (parts: Map<string, Uint8Array>) => void) {
   const parts = await readOfficeArchive(await fixture("simple-list.docx"));
@@ -98,6 +99,27 @@ test("external image relationships and forged officeDocument relation types are 
     parts.set("_rels/.rels",text.encode(new TextDecoder().decode(parts.get("_rels/.rels")).replace('http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument','https://forged.invalid/officeDocument')));
   });
   await expect(importDocx(forged)).rejects.toBeInstanceOf(OfficeFileError);
+});
+
+test("a Word part that is read as XML cannot avoid the XML checks by its name", async () => {
+  const text = new TextEncoder();
+  const withNotes = (name: string) => modifiedWord(parts => {
+    parts.set(`word/${name}`,text.encode('<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:o="urn:schemas-microsoft-com:office:office"><w:footnote w:id="5"><w:p><w:r><w:object><o:OLEObject/></w:object></w:r></w:p></w:footnote></w:footnotes>'));
+    const rels = "word/_rels/document.xml.rels";
+    parts.set(rels,text.encode(new TextDecoder().decode(parts.get(rels)).replace("</Relationships>",`<Relationship Id="notes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="${name}"/></Relationships>`)));
+  });
+  await expect(importDocx(await withNotes("footnotes.xml"))).rejects.toMatchObject({code:"unsafe"});
+  await expect(importDocx(await withNotes("footnotes.bin"))).rejects.toMatchObject({code:"invalid"});
+});
+
+test("the Word library receives the XML parts and the images, and no other part", async () => {
+  const parts = await readOfficeArchive(await fixture("tiny-picture.docx"));
+  const names = [...parts.keys()].sort();
+  parts.set("word/printerSettings1.bin",new Uint8Array(8));
+  parts.set("word/media/unused.png",new Uint8Array(8));
+  const received = checkedParts(await readOfficePackage(await writeOfficeArchive(parts)));
+  expect(names).toContain("word/media/image1.png");
+  expect([...received.keys()].sort()).toEqual(names);
 });
 
 test("remote images and unsafe links are never fetched during export", async () => {

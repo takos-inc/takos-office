@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs";
-import { XMLSerializer } from "@xmldom/xmldom";
+import { XMLSerializer, type Document as XmlDocument } from "@xmldom/xmldom";
 import type { CellData, CellFormat, CellValueType, Sheet, Spreadsheet } from "../types/index.ts";
-import { readOfficePackage, isOfficeRelationship, safeOfficeLink } from "../../../shared/lib/office-package.ts";
+import { readOfficePackage, isOfficeRelationship, relationshipsPart, safeOfficeLink } from "../../../shared/lib/office-package.ts";
 import { readOfficeArchive, writeOfficeArchive, parseOfficeXml } from "../../../shared/lib/office-archive.ts";
 import { MAX_OFFICE_EDITOR_BYTES, MAX_OFFICE_FILE_BYTES, OfficeFileError } from "../../../shared/lib/office-file.ts";
 import { spreadsheetSchema } from "../../../shared/office-schema.ts";
@@ -75,6 +75,12 @@ function scalar(value: unknown): { value: string; type: CellValueType } | undefi
   throw new OfficeFileError("unsupported");
 }
 
+function xmlBytes(xml: XmlDocument): Uint8Array {
+  // A carriage return is a character reference in the file; written as it is,
+  // the next parser would read it as a line feed.
+  return new TextEncoder().encode(new XMLSerializer().serializeToString(xml).replaceAll("\r", "&#13;"));
+}
+
 /** Safely admitted package first; the library never receives untrusted ZIP headers. */
 export async function importXlsx(bytes: Uint8Array): Promise<ImportedSpreadsheet> {
   try {
@@ -82,7 +88,15 @@ export async function importXlsx(bytes: Uint8Array): Promise<ImportedSpreadsheet
     const root = pkg.xmlParts.get(pkg.mainPart)!.documentElement;
     if (!root || pkg.mainContentType !== mainType || root.localName !== "workbook" || !spreadsheetNamespaces.has(root.namespaceURI ?? "")) throw new OfficeFileError("unsupported");
     let count = 0, materialized = 0, mergeArea = 0, unsupported = false;
-    const canonicalParts = new Map(pkg.parts);
+    for (const name of pkg.parts.keys()) {
+      if (/^xl\/(?:externalLinks|queryTables|connections)(?:\/|\.)/i.test(name)) throw new OfficeFileError("unsafe");
+    }
+    const workbookRelationships = [...pkg.relationships.get(pkg.mainPart)!.values()];
+    const related = (type: string) => workbookRelationships.find((rel) => isOfficeRelationship(rel, type))?.target;
+    // ExcelJS finds parts by their names alone, also worksheets that the
+    // workbook does not have. It gets an archive of its own with nothing but the
+    // parts that are checked here, under the names that it looks for.
+    const codecParts = new Map<string, Uint8Array>();
     const definedNames: NonNullable<Spreadsheet["definedNames"]> = [];
     const nameContainers = root.getElementsByTagName("definedNames");
     if (nameContainers.length > 1) throw new OfficeFileError("invalid");
@@ -101,11 +115,10 @@ export async function importXlsx(bytes: Uint8Array): Promise<ImportedSpreadsheet
       // ExcelJS eagerly expands every defined-name range into a CellMatrix.
       // Names are symbolic workbook metadata here, never an allocation recipe.
       root.removeChild(namesContainer);
-      canonicalParts.set(pkg.mainPart, new TextEncoder().encode(new XMLSerializer().serializeToString(pkg.xmlParts.get(pkg.mainPart)!)));
     }
     // ExcelJS unescapes custom number-format literals while loading. Retain
     // the original code: removing an escape can turn a literal into a token.
-    const stylesPart = [...pkg.relationships.get(pkg.mainPart)!.values()].find((rel) => isOfficeRelationship(rel, "styles"))?.target;
+    const stylesPart = related("styles");
     const styleXml = stylesPart ? pkg.xmlParts.get(stylesPart) : undefined;
     const styleNs = styleXml?.documentElement?.namespaceURI;
     const customFormats = new Map(Array.from(styleXml?.getElementsByTagNameNS(styleNs!, "numFmt") ?? []).map((node) => [Number(node.getAttribute("numFmtId")), node.getAttribute("formatCode") ?? ""]));
@@ -113,24 +126,33 @@ export async function importXlsx(bytes: Uint8Array): Promise<ImportedSpreadsheet
     const formatByStyle = Array.from(xfs?.getElementsByTagNameNS(styleNs!, "xf") ?? []).map((xf) => customFormats.get(Number(xf.getAttribute("numFmtId"))));
     const rawFormats = new Map<string, Map<string, string>>();
     const partByName = new Map(Array.from(root.getElementsByTagNameNS(root.namespaceURI!, "sheet")).map((node) => [node.getAttribute("name")!, pkg.relationships.get(pkg.mainPart)!.get(node.getAttribute("r:id") ?? "")?.target]));
-    const worksheetParts = new Set([...pkg.relationships.get(pkg.mainPart)!.values()].filter((rel) => isOfficeRelationship(rel, "worksheet")).map((rel) => rel.target));
+    const worksheetParts = new Set(workbookRelationships.filter((rel) => isOfficeRelationship(rel, "worksheet")).map((rel) => rel.target));
     if (!worksheetParts.size || worksheetParts.size > 256) throw new OfficeFileError("too-large");
-    for (const [name, xml] of pkg.xmlParts) {
-      if (/^xl\/(?:externalLinks|queryTables|connections)(?:\/|\.)/i.test(name)) throw new OfficeFileError("unsafe");
-      if (!worksheetParts.has(name)) continue;
+    for (const name of worksheetParts) {
+      const xml = pkg.xmlParts.get(name)!;
       const namespace = xml.documentElement!.namespaceURI!;
       if (xml.documentElement!.localName !== "worksheet" || !spreadsheetNamespaces.has(namespace)) throw new OfficeFileError("invalid");
       const allocationTags = new Set(["sheetData", "row", "c", "cols", "col", "mergeCells", "mergeCell"]);
       for (const node of Array.from(xml.getElementsByTagName("*"))) {
         if (allocationTags.has(node.tagName) && node.namespaceURI !== namespace) throw new OfficeFileError("invalid");
       }
-      // This unsupported metadata also expands sqref ranges eagerly inside
-      // ExcelJS. Omit it with a warning before handing bytes to that parser.
-      const validations = Array.from(xml.getElementsByTagName("dataValidations"));
-      if (validations.length) {
-        unsupported = true;
-        for (const node of validations) node.parentNode?.removeChild(node);
-        canonicalParts.set(name, new TextEncoder().encode(new XMLSerializer().serializeToString(xml)));
+      // ExcelJS expands the ranges of data validations eagerly, and it looks up
+      // the parts of drawings and tables, which it does not get. The editor has
+      // none of these: omit them with a warning.
+      const omitted = ["dataValidations", "drawing", "tableParts"].flatMap((tag) => Array.from(xml.getElementsByTagName(tag)));
+      for (const node of omitted) node.parentNode?.removeChild(node);
+      if (omitted.length) unsupported = true;
+      codecParts.set(name, omitted.length ? xmlBytes(xml) : pkg.parts.get(name)!);
+      const relationships = pkg.relationships.get(name);
+      if (relationships) {
+        // Links are the only relationships of a worksheet that are imported.
+        const part = relationshipsPart(name), links = pkg.xmlParts.get(part)!;
+        for (const node of Array.from(links.getElementsByTagNameNS("*", "Relationship"))) {
+          const rel = relationships.get(node.getAttribute("Id")!);
+          if (isOfficeRelationship(rel, "comments")) unsupported = true;
+          if (!isOfficeRelationship(rel, "hyperlink")) node.parentNode?.removeChild(node);
+        }
+        codecParts.set(part, xmlBytes(links));
       }
       const formats = new Map<string, string>(); rawFormats.set(name, formats);
       const positions = new Set<string>();
@@ -178,7 +200,16 @@ export async function importXlsx(bytes: Uint8Array): Promise<ImportedSpreadsheet
       for (const formula of Array.from(xml.getElementsByTagNameNS(namespace, "f"))) safeFormula(formula.textContent ?? "");
       if (["drawing", "legacyDrawing", "mergeCells", "conditionalFormatting", "dataValidations", "tableParts", "extLst", "autoFilter"].some((tag) => xml.getElementsByTagNameNS(namespace, tag).length)) unsupported = true;
     }
-    const canonical = await writeOfficeArchive(canonicalParts);
+    codecParts.set("xl/workbook.xml", namesContainer ? xmlBytes(pkg.xmlParts.get(pkg.mainPart)!) : pkg.parts.get(pkg.mainPart)!);
+    for (const [name, source] of [
+      ["xl/_rels/workbook.xml.rels", relationshipsPart(pkg.mainPart)],
+      ["xl/styles.xml", stylesPart],
+      ["xl/sharedStrings.xml", related("sharedStrings")],
+      ["docProps/core.xml", "docProps/core.xml"],
+    ] as const) {
+      if (source && pkg.xmlParts.has(source)) codecParts.set(name, pkg.parts.get(source)!);
+    }
+    const canonical = await writeOfficeArchive(codecParts);
     const data = new Uint8Array(canonical.length); data.set(canonical);
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(data.buffer);
@@ -209,14 +240,20 @@ export async function importXlsx(bytes: Uint8Array): Promise<ImportedSpreadsheet
       if (cell.alignment?.wrapText || cell.alignment?.textRotation || Object.values(cell.border ?? {}).some((edge) => edge?.style)) unsupported = true;
       return Object.keys(result).length ? result : undefined;
     };
+    // The limits were checked above. They hold for the result as well, should
+    // ExcelJS ever read more out of a part than those checks did.
+    let copied = 0;
     for (const worksheet of workbook.worksheets) {
+      if ((worksheet.columns?.length ?? 0) > MAX_COLUMNS) throw new OfficeFileError("too-large");
       const formats = rawFormats.get(partByName.get(worksheet.name) ?? "");
       const sheet: Sheet = { id: crypto.randomUUID(), name: worksheet.name, cells: {}, colWidths: {}, rowHeights: {} };
       worksheet.columns?.forEach((column, index) => { if (column.width !== undefined) sheet.colWidths[index] = column.width * 7 + 5; if (column.hidden) unsupported = true; });
       worksheet.eachRow({ includeEmpty: true }, (row, index) => {
+        if (index > MAX_ROWS) throw new OfficeFileError("too-large");
         if (row.height !== undefined) sheet.rowHeights[index - 1] = row.height * 4 / 3;
         if (row.hidden) unsupported = true;
-        row.eachCell({ includeEmpty: false }, (cell) => {
+        row.eachCell({ includeEmpty: false }, (cell, column) => {
+          if (++copied > MAX_CELLS || column > MAX_COLUMNS) throw new OfficeFileError("too-large");
           if (cell.type === ExcelJS.ValueType.Merge) { unsupported = true; return; }
           const record: CellData = { value: "" }, style = format(cell, formats?.get(cell.address));
           if (style) record.format = style;

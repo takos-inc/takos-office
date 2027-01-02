@@ -10,6 +10,11 @@ const officeRelationshipPrefixes = [
   "http://schemas.openxmlformats.org/officeDocument/2006/relationships/",
   "http://purl.oclc.org/ooxml/officeDocument/relationships/",
 ];
+/** Relationship types whose target an importer reads as XML. */
+const xmlRelationshipTypes = new Set(officeRelationshipPrefixes.flatMap(prefix => [
+  "worksheet", "sharedStrings", "styles", "numbering", "footnotes", "endnotes", "comments",
+  "slide", "slideLayout", "slideMaster", "notesSlide", "theme",
+].map(type => prefix + type)));
 export interface OfficeRelationship {type: string; target: string; external: boolean}
 export interface OfficePackage {
   parts: Map<string, Uint8Array>;
@@ -29,6 +34,11 @@ export function safeOfficeLink(value: unknown): string | undefined {
 }
 export function isOfficeRelationship(rel: OfficeRelationship | undefined, type: string): boolean {
   return Boolean(rel && officeRelationshipPrefixes.some(prefix => rel.type === prefix + type));
+}
+/** The name of the part that holds the relationships of `part`. */
+export function relationshipsPart(part: string): string {
+  const slash = part.lastIndexOf("/") + 1;
+  return `${part.slice(0, slash)}_rels/${part.slice(slash)}.rels`;
 }
 function relationshipSource(name: string): string {
   if (name === "_rels/.rels") return "";
@@ -90,6 +100,13 @@ export async function readOfficePackage(bytes: Uint8Array, signal?: AbortSignal)
       }
     }
   }
+  // The XML checks go by the name of a part. A part that an importer reads as
+  // XML under another name would pass without them.
+  for (const selected of relationships.values()) {
+    for (const rel of selected.values()) {
+      if (!rel.external && xmlRelationshipTypes.has(rel.type) && !xmlParts.has(rel.target)) throw new OfficeFileError("invalid");
+    }
+  }
   const types = xmlParts.get("[Content_Types].xml");
   if (!mainPart || !types || types.documentElement?.localName !== "Types" || types.documentElement.namespaceURI !== "http://schemas.openxmlformats.org/package/2006/content-types") throw new OfficeFileError("invalid");
   const declared = types.getElementsByTagNameNS("*", "*");
@@ -106,4 +123,13 @@ export async function readOfficePackage(bytes: Uint8Array, signal?: AbortSignal)
   }
   if (!mainContentType || !xmlParts.has(mainPart)) throw new OfficeFileError("invalid");
   return {parts, xmlParts, relationships, mainPart, mainContentType};
+}
+
+/** What a second codec may receive: the parts that were read as XML, and images. */
+export function checkedParts(pkg: OfficePackage): Map<string, Uint8Array> {
+  const images = new Set<string>();
+  for (const selected of pkg.relationships.values()) {
+    for (const rel of selected.values()) if (isOfficeRelationship(rel, "image")) images.add(rel.target);
+  }
+  return new Map([...pkg.parts].filter(([name]) => pkg.xmlParts.has(name) || images.has(name)));
 }

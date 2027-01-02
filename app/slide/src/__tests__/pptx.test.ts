@@ -30,6 +30,7 @@ test("PowerPoint output is a real package with exact physical size, editable tex
 });
 
 import { importPptx } from "../lib/pptx-import.ts";
+import { readOfficeArchive } from "../../../shared/lib/office-archive.ts";
 
 async function fixture(name: string) {
   return new Uint8Array(await Bun.file(new URL(`./fixtures/pptx/${name}`,import.meta.url)).arrayBuffer());
@@ -47,6 +48,17 @@ test("an independent 4:3 PowerPoint deck imports physical size, slide order, tex
 
 test("an independent deck with an embedded workbook is refused without weakening package admission", async () => {
   await expect(importPptx(await fixture("shp-shapes.pptx"))).rejects.toMatchObject({code:"unsafe"});
+});
+
+test("a slide or theme part that was not read as XML makes the deck invalid", async () => {
+  for (const [name,from] of [["slides/slide1.xml","ppt/_rels/presentation.xml.rels"],["theme/theme1.xml","ppt/slideMasters/_rels/slideMaster1.xml.rels"]] as const) {
+    const parts = await readOfficeArchive(await fixture("notes-slide-image.pptx"));
+    const content = parts.get(`ppt/${name}`)!, rels = new TextDecoder().decode(parts.get(from));
+    expect(rels).toContain(`${name}"`);
+    parts.set(`ppt/${name}.bin`,content);
+    parts.set(from,new TextEncoder().encode(rels.replace(`${name}"`,`${name}.bin"`)));
+    await expect(importPptx(await writeOfficeArchive(parts))).rejects.toMatchObject({code:"invalid"});
+  }
 });
 
 test("an independent PowerPoint file keeps 16:9 size and authored speaker notes without the print-layout page number", async () => {
