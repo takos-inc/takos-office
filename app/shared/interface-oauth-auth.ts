@@ -1,4 +1,5 @@
-const MAX_USERINFO_BYTES = 64 * 1024;
+import { readUserInfo } from "./userinfo.ts";
+
 const MAX_INTERFACE_BEARER_LENGTH = 8_192;
 const MAX_EVIDENCE_ID_LENGTH = 512;
 const INTERFACE_TOKEN_PREFIX = "taksrv_";
@@ -114,45 +115,16 @@ export function hasValidInterfaceOAuthConfiguration(input: {
   );
 }
 
-async function readBoundedJson(response: Response): Promise<unknown> {
-  const contentLength = response.headers.get("content-length");
-  if (contentLength && Number(contentLength) > MAX_USERINFO_BYTES) return null;
-
-  const reader = response.body?.getReader();
-  if (!reader) return null;
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > MAX_USERINFO_BYTES) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-
-  const body = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  try {
-    return JSON.parse(new TextDecoder().decode(body));
-  } catch {
-    return null;
-  }
-}
-
+/**
+ * The proven authority behind one Interface credential, null when it is refused,
+ * or "unavailable" when the sign-in service did not answer either way.
+ */
 export async function authorizeInterfaceOAuthBearer(
   request: Request,
   token: string,
   expectedPermission: string,
   options: InterfaceOAuthOptions,
-): Promise<InterfaceOAuthAuthorization | null> {
+): Promise<InterfaceOAuthAuthorization | "unavailable" | null> {
   const endpoint = userInfoEndpoint(options.issuerUrl);
   const expectedAudience = canonicalInterfaceResourceUri(
     options.expectedAudience,
@@ -175,51 +147,39 @@ export async function authorizeInterfaceOAuthBearer(
     return null;
   }
 
-  try {
-    const response = await (options.fetchImpl ?? fetch)(endpoint, {
-      method: "GET",
-      headers: {
-        accept: "application/json",
-        authorization: `Bearer ${token}`,
-      },
-      redirect: "manual",
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (response.status !== 200) return null;
-
-    const claims = await readBoundedJson(response);
-    if (!isRecord(claims) || !isRecord(claims.takosumi)) return null;
-    const evidence = claims.takosumi;
-    if (
-      claims.token_use !== "interface_oauth" ||
-      !boundedId(claims.sub) ||
-      claims.aud !== expectedAudience ||
-      claims.scope !== expectedPermission ||
-      (evidence.workspace_id !== undefined && !boundedId(evidence.workspace_id)) ||
-      (expectedWorkspaceId !== undefined && evidence.workspace_id !== undefined &&
-        evidence.workspace_id !== expectedWorkspaceId) ||
-      evidence.capsule_id !== expectedCapsuleId ||
-      !boundedId(evidence.interface_id) ||
-      !boundedId(evidence.interface_binding_id) ||
-      !Number.isSafeInteger(evidence.interface_resolved_revision) ||
-      (evidence.interface_resolved_revision as number) <= 0
-    ) {
-      return null;
-    }
-
-    return {
-      subject: claims.sub,
-      ...(boundedId(evidence.workspace_id) ? { workspaceId: evidence.workspace_id } : {}),
-      capsuleId: expectedCapsuleId,
-      interfaceId: evidence.interface_id,
-      interfaceBindingId: evidence.interface_binding_id,
-      interfaceResolvedRevision: evidence.interface_resolved_revision as number,
-      audience: expectedAudience,
-      permission: expectedPermission,
-    };
-  } catch {
+  const reply = await readUserInfo(endpoint, token, 10_000, options.fetchImpl);
+  if (reply.kind === "unavailable") return "unavailable";
+  if (reply.kind === "refused") return null;
+  const claims = reply.claims;
+  if (!isRecord(claims) || !isRecord(claims.takosumi)) return null;
+  const evidence = claims.takosumi;
+  if (
+    claims.token_use !== "interface_oauth" ||
+    !boundedId(claims.sub) ||
+    claims.aud !== expectedAudience ||
+    claims.scope !== expectedPermission ||
+    (evidence.workspace_id !== undefined && !boundedId(evidence.workspace_id)) ||
+    (expectedWorkspaceId !== undefined && evidence.workspace_id !== undefined &&
+      evidence.workspace_id !== expectedWorkspaceId) ||
+    evidence.capsule_id !== expectedCapsuleId ||
+    !boundedId(evidence.interface_id) ||
+    !boundedId(evidence.interface_binding_id) ||
+    !Number.isSafeInteger(evidence.interface_resolved_revision) ||
+    (evidence.interface_resolved_revision as number) <= 0
+  ) {
     return null;
   }
+
+  return {
+    subject: claims.sub,
+    ...(boundedId(evidence.workspace_id) ? { workspaceId: evidence.workspace_id } : {}),
+    capsuleId: expectedCapsuleId,
+    interfaceId: evidence.interface_id,
+    interfaceBindingId: evidence.interface_binding_id,
+    interfaceResolvedRevision: evidence.interface_resolved_revision as number,
+    audience: expectedAudience,
+    permission: expectedPermission,
+  };
 }
 
 export async function verifyInterfaceOAuthBearer(
@@ -228,12 +188,11 @@ export async function verifyInterfaceOAuthBearer(
   expectedPermission: string,
   options: InterfaceOAuthOptions,
 ): Promise<boolean> {
-  return (
-    (await authorizeInterfaceOAuthBearer(
-      request,
-      token,
-      expectedPermission,
-      options,
-    )) !== null
+  const authorization = await authorizeInterfaceOAuthBearer(
+    request,
+    token,
+    expectedPermission,
+    options,
   );
+  return authorization !== null && authorization !== "unavailable";
 }

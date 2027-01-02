@@ -281,7 +281,11 @@ export function createOfficeStorageClient(
         accessToken: () => principal ??= (async () => {
           const result = await appRuntimeAccessToken(env, request!, { spaceId, fetchImpl: options.appUserInfoFetch });
           if (result instanceof Response) {
-            throw new RuntimeStorageError("storage_runtime_session_required", result.status);
+            // A session that could not be checked is not a missing session.
+            throw new RuntimeStorageError(
+              result.status === 503 ? "storage_runtime_unavailable" : "storage_runtime_session_required",
+              result.status,
+            );
           }
           return result;
         })(),
@@ -298,7 +302,10 @@ export function createOfficeStorageClient(
 
 export function runtimeStorageErrorResponse(error: unknown): Response | undefined {
   return error instanceof RuntimeStorageError
-    ? Response.json({ error: error.code }, { status: error.status })
+    ? Response.json({ error: error.code }, {
+        status: error.status,
+        ...(error.code === "storage_runtime_unavailable" ? { headers: { "Retry-After": "5" } } : {}),
+      })
     : undefined;
 }
 

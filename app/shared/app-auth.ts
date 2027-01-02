@@ -3,6 +3,8 @@
 
 import type { Hono } from "hono";
 import { registeredOfficeCallback } from "./public-url.ts";
+import { renderSignInFailurePage, type SignInFailure } from "./sign-in-failure-page.ts";
+import { identityUnavailable, readUserInfo } from "./userinfo.ts";
 import {
   canAccessOfficeContent,
   officeAppRole,
@@ -305,6 +307,7 @@ async function exchangeCode(
     code_verifier: codeVerifier,
   });
   if (config.clientSecret) body.set("client_secret", config.clientSecret);
+  // Never repeated: a code works once, and a lost answer may have spent it.
   const res = await fetch(tokenEndpoint, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -342,6 +345,10 @@ function normalizeSpaceIds(value: unknown): string[] {
   return [...seen];
 }
 
+/**
+ * The person behind a token, or why there is no such answer. A reply without a
+ * subject is not a refusal, so it counts as "unavailable".
+ */
 async function fetchUserInfo(
   env: AppRuntimeEnv,
   accessToken: string,
@@ -349,34 +356,18 @@ async function fetchUserInfo(
 ) {
   const config = authConfig(env);
   const issuer = config.issuer!;
-  const userinfoEndpoint = oidcEndpoint(
-    config.userinfoEndpoint || `${issuer.replace(/\/$/, "")}/oauth/userinfo`,
-    issuer,
-  );
-  const res = await fetchImpl(userinfoEndpoint, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    redirect: "manual",
-    signal: AbortSignal.timeout(5_000),
-  });
-  if (!res.ok) throw new UserInfoError(res.status);
-  const contentLength = Number(res.headers.get("content-length") ?? "0");
-  if (contentLength > 64 * 1024) {
-    throw new Error("OAuth userinfo response is too large");
-  }
-  const raw = await res.text();
-  if (new TextEncoder().encode(raw).byteLength > 64 * 1024) {
-    throw new Error("OAuth userinfo response is too large");
-  }
-  let parsed: unknown;
+  let userinfoEndpoint: string;
   try {
-    parsed = JSON.parse(raw);
+    userinfoEndpoint = oidcEndpoint(
+      config.userinfoEndpoint || `${issuer.replace(/\/$/, "")}/oauth/userinfo`,
+      issuer,
+    );
   } catch {
-    throw new Error("OAuth userinfo response is invalid JSON");
+    return { kind: "unavailable" as const };
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("OAuth userinfo response is invalid");
-  }
-  const body = parsed as {
+  const reply = await readUserInfo(userinfoEndpoint, accessToken, 5_000, fetchImpl);
+  if (reply.kind !== "claims") return reply;
+  const body = reply.claims as {
     user?: { id?: string; name?: string };
     sub?: string;
     name?: string;
@@ -385,7 +376,7 @@ async function fetchUserInfo(
     takosumi?: { workspace_id?: unknown };
   };
   const sub = body.user?.id ?? body.sub;
-  if (!sub) throw new Error("OAuth userinfo response missing subject");
+  if (!sub) return { kind: "unavailable" as const };
   const spaceIds = normalizeSpaceIds(body.workspace_memberships);
   // Backward-compat fallback: Takosumi Accounts userinfo historically emits
   // only the nested `takosumi.workspace_id` (a single accessible workspace) and no
@@ -400,18 +391,12 @@ async function fetchUserInfo(
     spaceIds.push(nestedSpaceId);
   }
   return {
+    kind: "user" as const,
     sub,
     name: body.user?.name ?? body.name,
     spaceIds,
-    accessClaims: readOfficeAccessClaims(parsed),
+    accessClaims: readOfficeAccessClaims(reply.claims),
   };
-}
-
-class UserInfoError extends Error {
-  constructor(readonly status: number) {
-    super(`OAuth userinfo failed: ${status}`);
-    this.name = "UserInfoError";
-  }
 }
 
 function sameOriginMutation(request: Request): boolean {
@@ -484,25 +469,13 @@ export async function requireAppAuth(
       { status: 403 },
     );
   }
-  let currentUser: Awaited<ReturnType<typeof fetchUserInfo>>;
-  try {
-    currentUser = await fetchUserInfo(env, session.accessToken, options.fetchImpl);
-  } catch (error) {
-    if (
-      error instanceof UserInfoError &&
-      (error.status === 401 || error.status === 403)
-    ) {
-      return Response.json(
-        { error: "reauthentication_required" },
-        {
-          status: 401,
-        },
-      );
-    }
+  const currentUser = await fetchUserInfo(env, session.accessToken, options.fetchImpl);
+  if (currentUser.kind === "unavailable") return identityUnavailable();
+  if (currentUser.kind === "refused") {
     return Response.json(
-      { error: "identity_provider_unavailable" },
+      { error: "reauthentication_required" },
       {
-        status: 503,
+        status: 401,
       },
     );
   }
@@ -570,6 +543,33 @@ export async function appRuntimeAccessToken(
   return session.accessToken;
 }
 
+/**
+ * A browser lands on the callback by navigation, so it gets a page that says
+ * what happened and how to sign in again. Every other client keeps the JSON.
+ */
+function callbackFailure(
+  request: Request,
+  failure: SignInFailure,
+  response: Response,
+): Response {
+  if (!request.headers.get("accept")?.includes("text/html")) return response;
+  const headers = new Headers(response.headers);
+  headers.set("content-type", "text/html; charset=utf-8");
+  headers.set("cache-control", "no-store");
+  headers.set(
+    "content-security-policy",
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+  );
+  headers.set("x-content-type-options", "nosniff");
+  headers.set("x-frame-options", "DENY");
+  headers.set("referrer-policy", "no-referrer");
+  const language = request.headers.get("accept-language")?.trim() ?? "";
+  return new Response(
+    renderSignInFailurePage(failure, /^ja\b/iu.test(language) ? "ja" : "en"),
+    { status: response.status, headers },
+  );
+}
+
 export function registerAuthRoutes(app: Hono, env: AppRuntimeEnv): void {
   app.get("/api/auth/login", async (c) => {
     const misconfigured = appAuthMisconfigured(env);
@@ -628,13 +628,13 @@ export function registerAuthRoutes(app: Hono, env: AppRuntimeEnv): void {
       !(await timingSafeEqual(state.state, returnedState)) ||
       state.exp <= Math.floor(Date.now() / 1000)
     ) {
-      return Response.json(
+      return callbackFailure(c.req.raw, "restart", Response.json(
         { error: "Invalid OAuth state" },
         {
           status: 400,
           headers: { "Set-Cookie": clearCookie(c.req.raw, STATE_COOKIE) },
         },
-      );
+      ));
     }
     let accessToken: string;
     try {
@@ -645,25 +645,23 @@ export function registerAuthRoutes(app: Hono, env: AppRuntimeEnv): void {
         state.codeVerifier,
       );
     } catch {
-      return Response.json(
+      return callbackFailure(c.req.raw, "unconfirmed", Response.json(
         { error: "oauth_exchange_failed" },
         {
           status: 502,
           headers: { "Set-Cookie": clearCookie(c.req.raw, STATE_COOKIE) },
         },
-      );
+      ));
     }
-    let user: Awaited<ReturnType<typeof fetchUserInfo>>;
-    try {
-      user = await fetchUserInfo(env, accessToken);
-    } catch {
-      return Response.json(
+    const user = await fetchUserInfo(env, accessToken);
+    if (user.kind !== "user") {
+      return callbackFailure(c.req.raw, "unconfirmed", Response.json(
         { error: "oauth_userinfo_failed" },
         {
           status: 502,
           headers: { "Set-Cookie": clearCookie(c.req.raw, STATE_COOKIE) },
         },
-      );
+      ));
     }
     const session = await seal(
       {

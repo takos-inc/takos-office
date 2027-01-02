@@ -23,10 +23,11 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import {
+  authorizeInterfaceOAuthBearer,
   hasValidInterfaceOAuthConfiguration,
-  verifyInterfaceOAuthBearer,
   type InterfaceOAuthOptions,
 } from "./interface-oauth-auth.ts";
+import { identityUnavailable } from "./userinfo.ts";
 
 export const MAX_MCP_REQUEST_BYTES = 1_000_000;
 
@@ -137,17 +138,15 @@ export async function authorizeMcpRequest(
     ) {
       return null;
     }
-    if (
-      interfaceOAuthConfigured &&
-      options.interfaceOAuth &&
-      (await verifyInterfaceOAuthBearer(
+    if (interfaceOAuthConfigured && options.interfaceOAuth) {
+      const authorization = await authorizeInterfaceOAuthBearer(
         request,
         token,
         "mcp.invoke",
         options.interfaceOAuth,
-      ))
-    ) {
-      return null;
+      );
+      if (authorization === "unavailable") return identityUnavailable();
+      if (authorization) return null;
     }
   }
 
